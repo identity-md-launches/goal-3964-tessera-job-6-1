@@ -185,7 +185,12 @@ export function admissionReferences(record: AdmissionRecord): AdmissionReference
   function visit(value: unknown, path: string, archiveClass?: unknown): void {
     if (!value || typeof value !== "object") return;
     const node = value as Record<string, unknown>;
-    for (const [key, child] of Object.entries(node)) {
+    // Archive text is canonicalized before it reaches either index. Keep direct
+    // projections of the same record in the same order too; array positions
+    // remain numeric, including positions beyond nine.
+    const entries = Object.entries(node);
+    if (!Array.isArray(value)) entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    for (const [key, child] of entries) {
       const field = path + "/" + key;
       if (typeof child === "object") {
         visit(child, field, node.archiveClass ?? key);

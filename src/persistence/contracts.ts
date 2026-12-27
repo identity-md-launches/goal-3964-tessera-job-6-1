@@ -9,6 +9,7 @@
  */
 import type { CanonicalRecord, RecordType, RevisionId } from "../contracts/canonical/index.js";
 import type { ValidationIssue } from "../contracts/index.js";
+import type { AdmissionRecord, AdmissionRecordType } from "../contracts/canonical/admission.js";
 
 export type { CanonicalRecord, RecordType, RevisionId, ValidationIssue };
 
@@ -419,6 +420,12 @@ export interface StoredRevision {
   readonly record: CanonicalRecord;
 }
 
+/** Public discovery may return admission rows; generic writes still accept CanonicalRecord only. */
+export type DiscoveryRevision = StoredRevision | (Omit<StoredRevision, "recordType" | "record"> & {
+  readonly recordType: AdmissionRecordType;
+  readonly record: AdmissionRecord;
+});
+
 /** The current revision of a subject: the subject's revision with the highest sequence. */
 export interface Head {
   readonly recordType: RecordType;
@@ -489,7 +496,7 @@ export type NameMatch = "exact" | "insensitive";
 export type DiscoveryQuery =
   | { readonly kind: "head" | "revision"; readonly id: string }
   | ({ readonly kind: "history"; readonly id: SubjectId } & DiscoveryPageOptions)
-  | ({ readonly kind: "type"; readonly recordType: RecordType } & DiscoveryPageOptions)
+  | ({ readonly kind: "type"; readonly recordType: RecordType | AdmissionRecordType } & DiscoveryPageOptions)
   | ({ readonly kind: "name"; readonly name: string; readonly match?: NameMatch } & DiscoveryPageOptions)
   | ({
     readonly kind: "inbound" | "outbound";
@@ -516,7 +523,7 @@ export interface DiscoveryPage<T> {
 }
 
 /** Point lookups also return a page, with zero or one item and no continuation. */
-export type DiscoveryResult = DiscoveryPage<StoredRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>;
+export type DiscoveryResult = DiscoveryPage<DiscoveryRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>;
 
 export interface MemoryStoreOptions {
   /** For an archive snapshot, label the initial load with its last operation's committedAt. */
