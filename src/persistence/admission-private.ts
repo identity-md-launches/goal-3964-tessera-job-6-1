@@ -6,15 +6,17 @@
  * `recordPrivateAdmissionEvidence` keeps the decision's citations of the withheld
  * Findings beside the public records, in the same transaction.
  *
- * All three functions need a live writer transaction. A read snapshot, which is what
+ * All store functions need a live writer transaction. A read snapshot, which is what
  * discovery, inspect and export use, is refused. Nothing here is a public record, and
  * this module is not re-exported by index.ts. Never put a result in a record, receipt,
  * error or log: identities and their number are as private as the content.
  */
-import { effectiveDisposition } from "../contracts/canonical/admission.js";
+import type { AdmissionFindingContext } from "../admission/intake.js";
+import { effectiveDisposition, type AdmissionPolicyRecord, type IncompleteCoverage } from "../contracts/canonical/admission.js";
 import { admissionReader } from "./admission-store.js";
 import { PersistenceError, type JsonValue, type RevisionId, type StoreTransaction } from "./contracts.js";
-import { claimIntake, type WithheldFinding } from "./intake-state.js";
+import { canonicalDigest, canonicalize } from "./jcs.js";
+import { claimIntake, intakeClaim, type WithheldCoverage, type WithheldFinding } from "./intake-state.js";
 
 export interface AdmissionManifestPin {
   readonly manifestId: string;
@@ -22,6 +24,11 @@ export interface AdmissionManifestPin {
 }
 
 export interface PrivateFindingGateFacts {
+  /** Absent only on legacy inputs. A public archive cannot establish an empty seal set. */
+  readonly evidenceStatus?: "verified" | "unknown";
+  readonly intakeOperationRef?: string;
+  readonly sealedGaps?: readonly WithheldCoverage[];
+  readonly sealedObservations?: readonly WithheldCoverage[];
   /** True when a public or still sealed Finding of the intake reports incomplete coverage. */
   readonly incompleteCoverage: boolean;
   /**
@@ -38,6 +45,8 @@ export interface PrivateAdmissionEvidence {
   readonly intakeOperationRef: string;
   /** Every Finding withheld when the decision was made, ordered by id. May be empty. */
   readonly findings: readonly WithheldFinding[];
+  readonly privateIncompleteCoverage?: readonly IncompleteCoverage[];
+  readonly evidenceStatus?: "unknown";
 }
 
 const INCOMPLETE = "Inspection was incomplete. Other observations may be missing.";
@@ -58,24 +67,51 @@ function pinMap(manifestPins: readonly AdmissionManifestPin[]): Map<string, stri
   return pins;
 }
 
-/** The withheld Findings of the intake, each of them about one of the pinned manifests. */
+// readAdmissionIntake has verified the public operation. Only a matching
+// settlement establishes that this store also participated in publication.
+async function localParts(tx: StoreTransaction, operationRef: string, pins: ReadonlyMap<string, string>) {
+  const claim = await intakeClaim(tx, operationRef);
+  if (!claim?.settledAt || !claim.receiptDigest) return undefined;
+  const entry = await tx.operation(operationRef);
+  if (!entry || claim.operationRef !== operationRef) throw inconsistent();
+  const { sequence: _, ...receipt } = entry;
+  const target = receipt.revisions.find(r => r.recordType === "intake-disposition");
+  if (!target || canonicalDigest(receipt) !== claim.receiptDigest) throw inconsistent();
+  const disposition = (await tx.revision(target.revisionId))?.record;
+  if (disposition?.recordType !== "intake-disposition") throw inconsistent();
+  const revisions = disposition.schemaVersion === "2" ? disposition.partRevisionIds :
+    [disposition.manifest.manifestRevisionId];
+  if (!revisions || revisions.length !== pins.size) throw inconsistent();
+  const manifests = [];
+  for (const revision of revisions) {
+    const part = (await tx.revision(revision))?.record;
+    if (part?.recordType !== "package-manifest" || pins.get(part.manifestId) !== revision) throw inconsistent();
+    manifests.push(part);
+  }
+  const total = manifests.reduce((sum, part) => sum + part.components.length, 0);
+  return new Map<string, AdmissionFindingContext>(manifests.map(part => [part.revisionId, {
+    part, scanner: disposition.scannerVersion, total, components: new Map(part.components.map(c => [c.entryKey, c])),
+  }]));
+}
+
 async function withheld(tx: StoreTransaction, operationRef: string, pins: ReadonlyMap<string, string>) {
-  const findings = await claimIntake.admission.withheld(tx, operationRef);
-  if (findings.some(f => pins.get(f.manifestId) !== f.manifestRevisionId)) throw inconsistent();
-  return findings;
+  const parts = await localParts(tx, operationRef, pins);
+  const sealed = await claimIntake.admission.withheldCoverage(tx, operationRef, parts);
+  if (sealed.some(f => pins.get(f.manifestId) !== f.manifestRevisionId)) throw inconsistent();
+  return { sealed, evidenceStatus: parts ? "verified" : "unknown" } as const;
 }
 
 /**
  * Call in the writer transaction that appends the decision, after readParts verified
  * every pin of the intake `operationRef`. Returns gate facts only, never a payload.
  */
-export async function inspectPrivateAdmissionFindings(
+export async function inspectPrivateAdmissionCoverage(
   tx: StoreTransaction,
   operationRef: string,
   manifestPins: readonly AdmissionManifestPin[],
-): Promise<PrivateFindingGateFacts> {
+): Promise<Required<PrivateFindingGateFacts>> {
   const pins = pinMap(manifestPins);
-  const sealed = await withheld(tx, operationRef, pins);
+  const { sealed, evidenceStatus } = await withheld(tx, operationRef, pins);
   let incompleteCoverage = sealed.some(f => f.incomplete);
   // A released Finding was published by the release's own operation, so match the pins too.
   for (let after = 0; ;) {
@@ -90,9 +126,42 @@ export async function inspectPrivateAdmissionFindings(
     after = page[page.length - 1].sequence;
   }
   return Object.freeze({
-    incompleteCoverage,
+    evidenceStatus, intakeOperationRef: operationRef, incompleteCoverage,
+    sealedGaps: Object.freeze(sealed.filter(f => f.concern === "incomplete-coverage")),
+    sealedObservations: Object.freeze(sealed.filter(f => f.concern === "security")),
     withheldSecurityFindingIds: Object.freeze(sealed.filter(f => f.concern === "security").map(f => f.findingId)),
   });
+}
+
+/** Keep the original two enumerable fields for legacy callers. Pass the
+ * original object to the gate. New writers should use inspectPrivateAdmissionCoverage. */
+export async function inspectPrivateAdmissionFindings(
+  tx: StoreTransaction, operationRef: string, manifestPins: readonly AdmissionManifestPin[],
+): Promise<PrivateFindingGateFacts> {
+  const facts = await inspectPrivateAdmissionCoverage(tx, operationRef, manifestPins);
+  const { incompleteCoverage, withheldSecurityFindingIds } = facts;
+  return Object.freeze(Object.defineProperties({ incompleteCoverage, withheldSecurityFindingIds }, {
+    ...(facts.evidenceStatus === "unknown" ? { evidenceStatus: { value: "unknown" } } : {}),
+    intakeOperationRef: { value: operationRef },
+    sealedGaps: { value: facts.sealedGaps },
+    sealedObservations: { value: facts.sealedObservations },
+  }));
+}
+
+/** No private clause, statement, pin or cardinality belongs in a refusal. */
+export function matchesPrivateCoverage(
+  policy: AdmissionPolicyRecord, gaps: readonly WithheldFinding[], exceptions: readonly IncompleteCoverage[],
+): boolean {
+  if (!Array.isArray(exceptions) || exceptions.length !== gaps.length) return false;
+  if (!gaps.length) return true;
+  const remaining = new Map(gaps.map(g => [g.findingId, g.findingRevisionId]));
+  const permits = new Set(policy.clauses.filter(c => c.kind === "permits-incomplete-coverage").map(c => c.clauseKey));
+  for (const item of exceptions) {
+    if (!item || Object.keys(item).length !== 5 || item.coverage !== "incomplete" ||
+        typeof item.statement !== "string" || !item.statement.trim() || !permits.has(item.clauseKey) ||
+        remaining.get(item.findingId) !== item.findingRevisionId || !remaining.delete(item.findingId)) return false;
+  }
+  return remaining.size === 0;
 }
 
 /**
@@ -109,6 +178,7 @@ export async function recordPrivateAdmissionEvidence(
   decisionRevisionId: RevisionId,
   operationRef: string,
   manifestPins: readonly AdmissionManifestPin[],
+  privateIncompleteCoverage: readonly IncompleteCoverage[] = [],
 ): Promise<void> {
   return claimIntake.admission.required(tx, async () => {
     const pins = pinMap(manifestPins);
@@ -126,9 +196,18 @@ export async function recordPrivateAdmissionEvidence(
     if (pinned?.recordType !== "intake-disposition" || pinned.operationRef !== operationRef) {
       throw invalid("The decision does not pin this intake");
     }
+    const { sealed: held, evidenceStatus: status } = await withheld(tx, operationRef, pins);
+    const policy = (await reader.revision(decision.policy.policyRevisionId))?.record;
+    const gaps = "core" in disposition ? held.filter(f => f.concern === "incomplete-coverage") : [];
+    if (policy?.recordType !== "admission-policy" || ("core" in disposition && status !== "verified") ||
+        !matchesPrivateCoverage(policy, gaps, privateIncompleteCoverage)) {
+      throw invalid("Invalid admission coverage evidence");
+    }
     const evidence: PrivateAdmissionEvidence = {
       decisionId: decision.decisionId, decisionRevisionId, intakeOperationRef: operationRef,
-      findings: await withheld(tx, operationRef, pins),
+      findings: held.map(({ entryKey: _, ...citation }) => citation),
+      ...(privateIncompleteCoverage.length ? { privateIncompleteCoverage } : {}),
+      ...(status === "unknown" ? { evidenceStatus: status } : {}),
     };
     await claimIntake.admission.putEvidence(tx, decisionRevisionId, evidence as unknown as JsonValue);
   });
@@ -142,4 +221,16 @@ export async function privateAdmissionEvidence(
   tx: StoreTransaction, decisionRevisionId: RevisionId,
 ): Promise<PrivateAdmissionEvidence | null> {
   return await claimIntake.admission.evidence(tx, decisionRevisionId) as unknown as PrivateAdmissionEvidence | null;
+}
+
+/** Compare the original private request, even after release. Never include
+ * this input or its digest in the public operation identity. */
+export async function checkPrivateAdmissionReplay(
+  tx: StoreTransaction, decisionRevisionId: RevisionId, privateIncompleteCoverage: readonly IncompleteCoverage[] = [],
+): Promise<void> {
+  const evidence = await privateAdmissionEvidence(tx, decisionRevisionId);
+  if (!evidence || evidence.decisionRevisionId !== decisionRevisionId ||
+      canonicalize(evidence.privateIncompleteCoverage ?? []) !== canonicalize(privateIncompleteCoverage)) {
+    throw new PersistenceError("operation-ref-reused", "Operation reference already used");
+  }
 }

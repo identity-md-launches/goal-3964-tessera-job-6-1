@@ -176,15 +176,24 @@ async function* publicFindings(reader: StoreReader, through: number, disposition
   check(citations.size === 0);
 }
 
+export interface AdmissionFindingContext {
+  readonly part: PackageManifestRecord;
+  readonly scanner: string;
+  readonly components: ReadonlyMap<string, ManifestComponent>;
+  readonly total: number;
+}
+
 // Match the projection's controlled envelope, never keywords in scanner-supplied detail.
-function citation(record: FindingRecord, part: PackageManifestRecord, scanner: string,
-  components: ReadonlyMap<string, ManifestComponent>, total: number): AdmissionFinding {
-  const { finding, findingId, revisionId } = record;
-  const manifestRevisionId = part.revisionId;
-  check(record.manifest.manifestId === part.manifestId && record.manifest.manifestRevisionId === manifestRevisionId &&
-    finding.assessor.kind === "source" && finding.assessor.sourceId === part.sourceId &&
-    finding.method.version === scanner && finding.result.kind === "assessment" &&
+// Legacy seals without a local intake can be classified but never establish Core eligibility.
+export function admissionFinding(record: FindingRecord, context?: AdmissionFindingContext): AdmissionFinding {
+  const { finding, findingId, revisionId, manifest: { manifestRevisionId } } = record;
+  check(finding.findingId === findingId && finding.result.kind === "assessment" &&
     finding.evidence.length === 1 && finding.evidence[0] === manifestRevisionId.replace(":revision:", ":evidence:"));
+  if (context) {
+    const { part, scanner } = context;
+    check(record.manifest.manifestId === part.manifestId && manifestRevisionId === part.revisionId &&
+      finding.assessor.kind === "source" && finding.assessor.sourceId === part.sourceId && finding.method.version === scanner);
+  }
   const incomplete = finding.limitations[0] === "Inspection was incomplete. Other observations may be missing.";
   check(finding.limitations.length === 1 &&
     (incomplete || finding.limitations[0] === "Limited to scanner observations. No behavioral assessment."));
@@ -192,17 +201,20 @@ function citation(record: FindingRecord, part: PackageManifestRecord, scanner: s
   const { coverage } = finding.scope;
   const { conclusion } = finding.result;
   const base = { findingId, revisionId, manifestRevisionId, incomplete };
-  if (coverage === prefix + `${total} completed files listed`) {
-    check(incomplete);
+  check(coverage.startsWith(prefix));
+  const summary = /^(0|[1-9]\d*) completed files listed$/.exec(coverage.slice(prefix.length));
+  if (summary) {
+    check(incomplete && (!context || summary[1] === String(context.total)));
     return { ...base, entryKey: null, kind: "incomplete-coverage" };
   }
-  check(coverage.startsWith(prefix));
   const match = /^entry (file-[1-9]\d*), (0|[1-9]\d*) bytes, SHA-256 ([a-f0-9]{64})$/.exec(coverage.slice(prefix.length));
   check(match);
   const [, entryKey, size, hash] = match;
-  const component = components.get(entryKey);
-  check(component && component.relationship === "byteLength=" + size &&
-    component.fingerprints?.some(fp => fp.algorithm === "sha-256" && fp.digest === hash));
+  if (context) {
+    const component = context.components.get(entryKey);
+    check(component && component.relationship === "byteLength=" + size &&
+      component.fingerprints?.some(fp => fp.algorithm === "sha-256" && fp.digest === hash));
+  }
   if (conclusion === "Scanner reported incomplete coverage of this file.") {
     check(incomplete);
     return { ...base, entryKey, kind: "incomplete-coverage" };
@@ -278,7 +290,9 @@ export async function readAdmissionIntake(reader: StoreReader, intakeRevisionId:
           consume(release, found);
           check(release.size === 0);
         }
-        findings.push(citation(record, manifest, disposition.scannerVersion, components, entries.length));
+        findings.push(admissionFinding(record, {
+          part: manifest, scanner: disposition.scannerVersion, components, total: entries.length,
+        }));
       }
     }
     check(pending.size === 0);

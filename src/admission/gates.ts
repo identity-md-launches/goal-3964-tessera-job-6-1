@@ -2,9 +2,9 @@ import {
   effectiveDisposition, sameArtifactScope, validateAdmissionRecord,
   type AccessDeterminationRecord, type AdmissionDecisionRecord, type AdmissionPolicyRecord,
   type ArchiveCandidateRecord, type ArtifactScope, type CoreAdmission, type ExcludedEntry,
-  type IntakePin, type PolicyClause,
+  type IncompleteCoverage, type IntakePin, type PolicyClause,
 } from "../contracts/canonical/admission.js";
-import type { PrivateFindingGateFacts } from "../persistence/admission-private.js";
+import { matchesPrivateCoverage, type PrivateFindingGateFacts } from "../persistence/admission-private.js";
 import { canonicalDigest } from "../persistence/jcs.js";
 import type { AdmissionFinding, AdmissionIntake } from "./intake.js";
 
@@ -16,6 +16,8 @@ export interface AdmissionGateInput {
   /** Verified by readAdmissionIntake. Required with privateFacts for every Core scope. */
   readonly intake?: AdmissionIntake;
   readonly privateFacts?: PrivateFindingGateFacts;
+  /** Supplied separately from the public decision, never included in its policy use. */
+  readonly privateIncompleteCoverage?: readonly IncompleteCoverage[];
   readonly access?: AccessDeterminationRecord;
   readonly prior?: AdmissionDecisionRecord;
 }
@@ -67,11 +69,18 @@ function checkFindings(input: AdmissionGateInput, core: CoreAdmission | undefine
   const { decision, intake, privateFacts } = input;
   const published = new Map<string, AdmissionFinding>(intake?.findings.map(f => [f.findingId, f]));
   const withheld = new Set(privateFacts?.withheldSecurityFindingIds);
+  const sealedGaps = privateFacts?.sealedGaps ?? [];
+  const sealedObservations = privateFacts?.sealedObservations ?? [];
+  const sealedRevisions = new Set<string>();
+  for (const finding of [...sealedGaps, ...sealedObservations]) {
+    withheld.add(finding.findingId);
+    sealedRevisions.add(finding.findingRevisionId);
+  }
   const cited = new Map(decision.findings.map(f => [f.findingId, f]));
   // A sealed id must not be copied into the rationale or another text
   // field either. The caller still owns disclosure review of the prose.
-  for (const [id] of JSON.stringify(decision).matchAll(/urn:tessera:finding:[a-f0-9-]{36}/g)) {
-    if (!published.has(id) || withheld.has(id)) {
+  for (const [id, kind] of JSON.stringify(decision).matchAll(/urn:tessera:(finding|revision):[a-f0-9-]{36}/g)) {
+    if (kind === "revision" ? sealedRevisions.has(id) : !published.has(id) || withheld.has(id)) {
       refuse("finding-reference", "Use only public Finding references.");
       return;
     }
@@ -79,29 +88,35 @@ function checkFindings(input: AdmissionGateInput, core: CoreAdmission | undefine
   for (const citation of cited.values()) {
     const finding = published.get(citation.findingId);
     if (!finding || finding.revisionId !== citation.findingRevisionId ||
-        (citation.concern === "incomplete-coverage" && !finding.incomplete && finding.kind !== "incomplete-coverage")) {
+        (citation.concern === "incomplete-coverage" && finding.kind !== "incomplete-coverage")) {
       refuse("finding-reference", "Cite only verified public Finding revisions with their recorded coverage.");
       return;
     }
   }
-  if (!core || !intake) return;
-
-  // Record-local validation pairs each gap with a citation and an explicit
-  // incomplete statement. Never mint a public pin from a private boolean.
-  const gaps = new Set(core.incompleteCoverage.map(gap => gap.findingId));
-  const coveredEntries = new Set(intake.findings.filter(f => gaps.has(f.findingId)).map(f => f.entryKey));
-  let missingGap = privateFacts?.incompleteCoverage && !gaps.size;
-  let missingCitation = false;
-  for (const finding of published.values()) {
-    if (finding.kind === "incomplete-coverage") {
-      if (!gaps.has(finding.findingId)) missingGap = true;
-    } else {
-      // The public projection exposes observations without a security classifier.
-      // An observation may precede the summary for the same incomplete file.
-      if (!cited.has(finding.findingId)) missingCitation = true;
-      if (finding.incomplete && !coveredEntries.has(finding.entryKey)) missingGap = true;
+  const exceptions = input.privateIncompleteCoverage === undefined ? [] : input.privateIncompleteCoverage;
+  let missingGap = !matchesPrivateCoverage(input.policy, core ? sealedGaps : [], exceptions);
+  // A summary is a gap. An observation on the same file carries its
+  // limitation too, even when only one of the two has been released.
+  if (core && intake) {
+    const gaps = new Set(core.incompleteCoverage.map(g => g.findingId));
+    const covered = new Set<string>();
+    const key = (f: { manifestRevisionId: string; entryKey: string | null }) =>
+      JSON.stringify([f.manifestRevisionId, f.entryKey]);
+    for (const f of published.values()) {
+      if (f.kind !== "incomplete-coverage") continue;
+      if (!gaps.has(f.findingId)) missingGap = true;
+      covered.add(key(f));
+    }
+    for (const f of sealedGaps) covered.add(key(f));
+    if (privateFacts?.incompleteCoverage && !covered.size) missingGap = true;
+    for (const f of [...published.values(), ...sealedObservations]) {
+      if (f.incomplete && !covered.has(key(f))) missingGap = true;
     }
   }
+  // The legacy two-field helper only supported Core citation checks.
+  // Full transaction facts require citations for every outcome with intake.
+  const missingCitation = (core || privateFacts?.evidenceStatus) &&
+    [...published.values()].some(f => f.kind === "observation" && !cited.has(f.findingId));
   if (missingGap) refuse("incomplete-coverage", "Record each coverage gap as incomplete under an explicit policy clause.");
   if (missingCitation) refuse("finding-citation", "Cite each published observation for this intake.");
 }
@@ -111,7 +126,7 @@ export function checkAdmissionDecision(input: AdmissionGateInput): AdmissionGate
   const { decision, policy, candidate, intake, access, prior, privateFacts } = input;
   const refusals: AdmissionRefusal[] = [];
   const refuse: Refuse = (code, detail, clauseKey) => {
-    if (clauseKey === undefined || clauseKey.includes("urn:tessera:finding:")) refusals.push({ code, detail });
+    if (clauseKey === undefined || /urn:tessera:(finding|revision):/.test(clauseKey)) refusals.push({ code, detail });
     else refusals.push({ code, detail, clauseKey });
   };
 
@@ -169,7 +184,10 @@ export function checkAdmissionDecision(input: AdmissionGateInput): AdmissionGate
     } else if (!coversIntake(core.scope, disposition.outcome === "partial" ? disposition.exclusions : [], intake)) {
       refuse("manifest-entries", "Include only present entries and account for every omission through partial admission.");
     }
-    if (typeof privateFacts?.incompleteCoverage !== "boolean" || !Array.isArray(privateFacts.withheldSecurityFindingIds)) {
+    if (typeof privateFacts?.incompleteCoverage !== "boolean" || !Array.isArray(privateFacts.withheldSecurityFindingIds) ||
+        (privateFacts.intakeOperationRef !== undefined && privateFacts.intakeOperationRef !== intake?.operationRef) ||
+        (privateFacts.evidenceStatus !== undefined && (privateFacts.evidenceStatus !== "verified" ||
+          !Array.isArray(privateFacts.sealedGaps) || !Array.isArray(privateFacts.sealedObservations)))) {
       refuse("gate-facts", "Core requires verified gate facts.");
     }
     if (!access || access.recordType !== "access-determination" || !validateAdmissionRecord(access).valid ||

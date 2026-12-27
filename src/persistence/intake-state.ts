@@ -22,7 +22,8 @@
  * not as separate exports, so the module's export surface stays as it was. See
  * the "Leases" section for the calls a facade must make and await.
  */
-import type { FindingRecord } from "../contracts/canonical/index.js";
+import { admissionFinding, type AdmissionFindingContext } from "../admission/intake.js";
+import { validateFindingRecord, type FindingRecord } from "../contracts/canonical/index.js";
 import { ISO_INSTANT_PATTERN, OPERATION_REF_PATTERN, PersistenceError, type JsonValue } from "./contracts.js";
 import { canonicalize, sha256Hex } from "./jcs.js";
 
@@ -643,10 +644,14 @@ export interface WithheldFinding {
   readonly incomplete: boolean;
 }
 
+export type WithheldCoverage = WithheldFinding & { readonly entryKey: string | null };
+
 /** The helpers attached to claimIntake as `claimIntake.admission`. Writer transactions only. */
 export interface IntakeAdmissionApi {
   /** Citations of the Findings of one intake that are still sealed, ordered by Finding id. */
   withheld(tx: object, operationRef: string): Promise<readonly WithheldFinding[]>;
+  /** Include the file key only for matching observations to coverage summaries. */
+  withheldCoverage(tx: object, operationRef: string, parts?: ReadonlyMap<string, AdmissionFindingContext>): Promise<readonly WithheldCoverage[]>;
   /** Stored private evidence of a decision revision, or null. */
   evidence(tx: object, decisionRevisionId: string): Promise<JsonValue | null>;
   /** Stores private evidence once. The same value again changes nothing; another value is refused. */
@@ -655,49 +660,37 @@ export interface IntakeAdmissionApi {
   required<T>(tx: object, fn: () => Promise<T>): Promise<T>;
 }
 
-const INCOMPLETE = "Inspection was incomplete. Other observations may be missing.";
 /** A sealed payload can be large, so few are held in memory at once. */
 const SEAL_BATCH = 32;
 
-function isObservation(conclusion: string): boolean {
-  const reported = "Scanner reported ";
-  if (!conclusion.startsWith(reported)) return false;
+function citationOf(payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>): WithheldCoverage {
   try {
-    const fact = JSON.parse(conclusion.slice(reported.length)) as { kind?: unknown } | null;
-    return typeof fact?.kind === "string";
+    const checked = validateFindingRecord(payload);
+    if (checked.valid) {
+      const record = checked.value;
+      const context = parts?.get(record.manifest.manifestRevisionId);
+      if (!parts || context) {
+        const { entryKey, incomplete, kind } = admissionFinding(record, context);
+        return Object.freeze({
+          findingId: record.findingId, findingRevisionId: record.revisionId, ...record.manifest,
+          concern: kind === "observation" ? "security" : kind, incomplete, entryKey,
+        });
+      }
+    }
   } catch {
-    return false;
+    // Never propagate parser diagnostics containing sealed input.
   }
+  throw integrity("stored intake state is not readable");
 }
 
-const URN = /^urn:tessera:(finding|manifest|revision):[a-f0-9-]{36}$/;
-const urn = (value: unknown, kind: string): value is string => typeof value === "string" && URN.exec(value)?.[1] === kind;
-
-/** Reads just the members a citation needs. The full record was validated before it was sealed. */
-function citationOf(payload: JsonValue): WithheldFinding {
-  const { recordType, findingId, revisionId, manifest, finding } = (payload ?? {}) as unknown as Partial<FindingRecord>;
-  const conclusion = finding?.result?.kind === "assessment" ? finding.result.conclusion : undefined;
-  // An unreadable payload may be a security Finding. Refuse, never leave it out.
-  if (recordType !== "finding" || !urn(findingId, "finding") || !urn(revisionId, "revision")
-    || !urn(manifest?.manifestId, "manifest") || !urn(manifest.manifestRevisionId, "revision")
-    || !Array.isArray(finding?.limitations) || finding.findingId !== findingId) {
-    throw integrity("stored intake state is not readable");
-  }
-  const incomplete = finding.limitations.includes(INCOMPLETE);
-  const summary = incomplete && typeof conclusion === "string" && !isObservation(conclusion);
-  return Object.freeze({
-    findingId, findingRevisionId: revisionId, manifestId: manifest.manifestId, manifestRevisionId: manifest.manifestRevisionId,
-    concern: summary ? "incomplete-coverage" : "security", incomplete,
-  });
-}
-
-async function withheldFindings(tx: object, operationRef: string): Promise<readonly WithheldFinding[]> {
+async function withheldFindings(tx: object, operationRef: string,
+  parts?: ReadonlyMap<string, AdmissionFindingContext>): Promise<readonly WithheldCoverage[]> {
   const ref = token(operationRef, "operation reference");
   // Canonical JSON orders members by name, so every seal of the operation starts with this text.
   const prefix = canonicalize({ operationRef: ref }).slice(0, -1) + ",";
   return on(tx, true, async (rows) => {
     const ids = await rows.heldSeals(prefix);
-    const found = new Map<string, WithheldFinding>();
+    const found = new Map<string, WithheldCoverage>();
     for (let i = 0; i < ids.length; i += SEAL_BATCH) {
       const batch = ids.slice(i, i + SEAL_BATCH);
       const texts = new Map((await rows.sealTexts(batch)).map((row) => [row.sealId, row]));
@@ -708,7 +701,7 @@ async function withheldFindings(tx: object, operationRef: string): Promise<reado
         if (seal.sealId !== sealId || seal.operationRef !== ref || contentDigest(seal) !== stored.digest) {
           throw integrity("stored intake state is not readable");
         }
-        const citation = citationOf(seal.payload);
+        const citation = citationOf(seal.payload, parts);
         const other = found.get(citation.findingId);
         if (other !== undefined && canonicalize(other) !== canonicalize(citation)) throw integrity("stored intake state is not readable");
         found.set(citation.findingId, citation);
@@ -720,7 +713,11 @@ async function withheldFindings(tx: object, operationRef: string): Promise<reado
 
 const admissionApi: IntakeAdmissionApi = Object.freeze({
   required,
-  withheld: withheldFindings,
+  withheldCoverage: withheldFindings,
+  async withheld(tx: object, operationRef: string) {
+    const rows = await withheldFindings(tx, operationRef);
+    return Object.freeze(rows.map(({ entryKey: _, ...citation }) => Object.freeze(citation)));
+  },
   async evidence(tx: object, decisionRevisionId: string) {
     const key = token(decisionRevisionId, "decision revision");
     return queue(tx, true, (backend) => backend.admission(false, async (rows) => {
