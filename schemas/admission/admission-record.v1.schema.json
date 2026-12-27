@@ -1,0 +1,1442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/khaed1/Tessera/schemas/admission/admission-record.v1.schema.json",
+  "title": "Archive Admission Records v1",
+  "description": "The closed family of public archive admission records (Contract 3 sections 28-43), selected by recordType. Admission grants no rights and proves no preservation, integrity or safety.",
+  "$comment": "After structural validation, validateAdmissionRecord also applies the record-local rules listed in src/contracts/canonical/admission/rules.ts. Checks that need other records belong to the caller.",
+  "type": "object",
+  "required": ["recordType"],
+  "properties": {
+    "recordType": {
+      "enum": [
+        "admission-policy",
+        "archive-candidate",
+        "admission-assessment",
+        "admission-review",
+        "admission-decision",
+        "access-determination",
+        "admission-reassessment",
+        "core-archive-record",
+        "registry-archive-record"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties":{"recordType":{"const":"admission-policy"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/admissionPolicy"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"archive-candidate"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/archiveCandidate"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"admission-assessment"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/admissionAssessment"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"admission-review"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/admissionReview"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"admission-decision"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/admissionDecision"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"access-determination"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/accessDetermination"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"admission-reassessment"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/admissionReassessment"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"core-archive-record"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/coreArchiveRecord"}
+    },
+    {
+      "if": {"properties":{"recordType":{"const":"registry-archive-record"}},"required":["recordType"]},
+      "then": {"$ref":"#/$defs/registryArchiveRecord"}
+    }
+  ],
+  "$defs": {
+    "revisionId": {
+      "type": "string",
+      "pattern": "^urn:tessera:revision:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "collectionId": {
+      "type": "string",
+      "pattern": "^urn:tessera:collection:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "policyId": {
+      "type": "string",
+      "pattern": "^urn:tessera:admission-policy:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "candidateId": {
+      "type": "string",
+      "pattern": "^urn:tessera:archive-candidate:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "admissionAssessmentId": {
+      "type": "string",
+      "pattern": "^urn:tessera:admission-assessment:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "reviewId": {
+      "type": "string",
+      "pattern": "^urn:tessera:admission-review:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "decisionId": {
+      "type": "string",
+      "pattern": "^urn:tessera:admission-decision:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "determinationId": {
+      "type": "string",
+      "pattern": "^urn:tessera:access-determination:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "reassessmentId": {
+      "type": "string",
+      "pattern": "^urn:tessera:admission-reassessment:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "archiveRecordId": {
+      "type": "string",
+      "pattern": "^urn:tessera:archive-record:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "intakeId": {
+      "type": "string",
+      "pattern": "^urn:tessera:intake:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "manifestId": {
+      "type": "string",
+      "pattern": "^urn:tessera:manifest:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "findingId": {
+      "type": "string",
+      "pattern": "^urn:tessera:finding:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "evidenceId": {
+      "type": "string",
+      "pattern": "^urn:tessera:evidence:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^urn:tessera:source:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "modelId": {
+      "type": "string",
+      "pattern": "^urn:tessera:model:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "modelVersionId": {
+      "type": "string",
+      "pattern": "^urn:tessera:model-version:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "releaseAssertionId": {
+      "type": "string",
+      "pattern": "^urn:tessera:release-assertion:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "text": {"description":"Nonblank text, preserved exactly.","type":"string","minLength":1,"pattern":"\\S"},
+    "texts": {
+      "description": "Explicit list; empty states that there is nothing to report.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type":"string","minLength":1,"pattern":"\\S"}
+    },
+    "someTexts": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1,"pattern":"\\S"}},
+    "clauseKey": {
+      "description": "The name of one clause in the pinned policy revision.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+    },
+    "token": {
+      "description": "A bounded token, as for capability ids and policy version labels.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+    },
+    "attribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId","basis"],
+      "properties": {"actorId":{"$ref":"#/$defs/actorId"},"basis":{"$ref":"#/$defs/text"}}
+    },
+    "clauseKeys": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"}
+    },
+    "actorId": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}(?![\\s\\S])"},
+    "instant": {"type":"string","format":"date-time"},
+    "sha256": {"type":"string","pattern":"^[0-9a-f]{64}(?![\\s\\S])"},
+    "archiveClasses": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type":"string","enum":["core","historical-registry"]}
+    },
+    "submitAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId","capabilityId","action","basis"],
+      "properties": {
+        "actorId": {"$ref":"#/$defs/actorId"},
+        "capabilityId": {"$ref":"#/$defs/token"},
+        "action": {"const":"admission.submit"},
+        "basis": {"$ref":"#/$defs/text"}
+      }
+    },
+    "decisionAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId","capabilityId","action","basis"],
+      "properties": {
+        "actorId": {"$ref":"#/$defs/actorId"},
+        "capabilityId": {"$ref":"#/$defs/token"},
+        "action": {"enum":["admission.decide","admission.submit"]},
+        "basis": {"$ref":"#/$defs/text"}
+      }
+    },
+    "determineAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId","capabilityId","action","basis"],
+      "properties": {
+        "actorId": {"$ref":"#/$defs/actorId"},
+        "capabilityId": {"$ref":"#/$defs/token"},
+        "action": {"const":"access.determine"},
+        "basis": {"$ref":"#/$defs/text"}
+      }
+    },
+    "candidatePin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidateId","candidateRevisionId"],
+      "properties": {"candidateId":{"$ref":"#/$defs/candidateId"},"candidateRevisionId":{"$ref":"#/$defs/revisionId"}}
+    },
+    "assessmentPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["admissionAssessmentId","admissionAssessmentRevisionId"],
+      "properties": {
+        "admissionAssessmentId": {"$ref":"#/$defs/admissionAssessmentId"},
+        "admissionAssessmentRevisionId": {"$ref":"#/$defs/revisionId"}
+      }
+    },
+    "reviewPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reviewId","reviewRevisionId"],
+      "properties": {"reviewId":{"$ref":"#/$defs/reviewId"},"reviewRevisionId":{"$ref":"#/$defs/revisionId"}}
+    },
+    "reassessmentPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reassessmentId","reassessmentRevisionId"],
+      "properties": {
+        "reassessmentId": {"$ref":"#/$defs/reassessmentId"},
+        "reassessmentRevisionId": {"$ref":"#/$defs/revisionId"}
+      }
+    },
+    "determinationPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["determinationId","determinationRevisionId"],
+      "properties": {
+        "determinationId": {"$ref":"#/$defs/determinationId"},
+        "determinationRevisionId": {"$ref":"#/$defs/revisionId"}
+      }
+    },
+    "decisionPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decisionId","decisionRevisionId"],
+      "properties": {"decisionId":{"$ref":"#/$defs/decisionId"},"decisionRevisionId":{"$ref":"#/$defs/revisionId"}}
+    },
+    "archiveRecordPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["archiveRecordId","archiveRecordRevisionId"],
+      "properties": {
+        "archiveRecordId": {"$ref":"#/$defs/archiveRecordId"},
+        "archiveRecordRevisionId": {"$ref":"#/$defs/revisionId"}
+      }
+    },
+    "intakePin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intakeId","intakeRevisionId"],
+      "properties": {"intakeId":{"$ref":"#/$defs/intakeId"},"intakeRevisionId":{"$ref":"#/$defs/revisionId"}}
+    },
+    "manifestPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifestId","manifestRevisionId"],
+      "properties": {"manifestId":{"$ref":"#/$defs/manifestId"},"manifestRevisionId":{"$ref":"#/$defs/revisionId"}}
+    },
+    "accessPin": {
+      "description": "Only an allowed determination can stand behind a Core scope.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["determinationId","determinationRevisionId","result"],
+      "properties": {
+        "determinationId": {"$ref":"#/$defs/determinationId"},
+        "determinationRevisionId": {"$ref":"#/$defs/revisionId"},
+        "result": {"const":"allowed"}
+      }
+    },
+    "policyUse": {
+      "description": "The exact policy revision applied and the clauses relied on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policyId","policyRevisionId","policyVersion","clauseKeys"],
+      "properties": {
+        "policyId": {"$ref":"#/$defs/policyId"},
+        "policyRevisionId": {"$ref":"#/$defs/revisionId"},
+        "policyVersion": {"$ref":"#/$defs/token"},
+        "clauseKeys": {"$ref":"#/$defs/clauseKeys"}
+      }
+    },
+    "subject": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind":{"enum":["resolved","unresolved"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"kind":{"const":"resolved"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/resolvedSubject"}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"unresolved"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/unresolvedSubject"}
+        }
+      ]
+    },
+    "resolvedSubject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","modelId"],
+      "properties": {
+        "kind": {"const":"resolved"},
+        "modelId": {"$ref":"#/$defs/modelId"},
+        "modelVersionId": {"$ref":"#/$defs/modelVersionId"},
+        "releaseAssertionId": {"$ref":"#/$defs/releaseAssertionId"}
+      }
+    },
+    "unresolvedSubject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","description"],
+      "properties": {"kind":{"const":"unresolved"},"description":{"$ref":"#/$defs/text"}}
+    },
+    "evidenceList": {"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/evidenceReference"}},
+    "evidenceReference": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind":{"enum":["evidence","record"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"kind":{"const":"evidence"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/externalEvidence"}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"record"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/recordEvidence"}
+        }
+      ]
+    },
+    "externalEvidence": {
+      "description": "An opaque reference, never resolved. withheld gives only the class of a restriction. Never reference a sealed or restricted Finding, not even as withheld.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","evidenceId"],
+      "properties": {
+        "kind": {"const":"evidence"},
+        "evidenceId": {"$ref":"#/$defs/evidenceId"},
+        "withheld": {"enum":["restricted","confidential","personal-sensitive"]}
+      }
+    },
+    "recordEvidence": {
+      "description": "One exact revision of a published canonical record. Findings are cited through findingCitation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","recordType","recordId","revisionId"],
+      "properties": {
+        "kind": {"const":"record"},
+        "recordType": {
+          "enum": [
+            "model",
+            "model-version",
+            "artifact",
+            "source",
+            "release-assertion",
+            "lineage-assertion",
+            "package-manifest",
+            "completeness-assessment",
+            "occurrence",
+            "transformation",
+            "change",
+            "intake-disposition"
+          ]
+        },
+        "recordId": {"$ref":"#/$defs/text"},
+        "revisionId": {"$ref":"#/$defs/revisionId"}
+      }
+    },
+    "findingCitation": {
+      "description": "A published Finding Record revision. Sealed and restricted Findings have no public record and must not be cited, counted or described.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId","findingRevisionId","concern","treatment"],
+      "properties": {
+        "findingId": {"$ref":"#/$defs/findingId"},
+        "findingRevisionId": {"$ref":"#/$defs/revisionId"},
+        "concern": {"enum":["incomplete-coverage","security","privacy","integrity","authenticity","other"]},
+        "treatment": {"$ref":"#/$defs/text"}
+      }
+    },
+    "evidenceConflict": {
+      "description": "Both sides of conflicting evidence, retained.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description","evidence","effect"],
+      "properties": {
+        "description": {"$ref":"#/$defs/text"},
+        "evidence": {"type":"array","minItems":2,"uniqueItems":true,"items":{"$ref":"#/$defs/evidenceReference"}},
+        "effect": {"$ref":"#/$defs/text"}
+      }
+    },
+    "disclosure": {
+      "type": "object",
+      "required": ["classification"],
+      "properties": {"classification":{"enum":["public","mixed"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"classification":{"const":"public"}},"required":["classification"]},
+          "then": {"$ref":"#/$defs/publicDisclosure"}
+        },
+        {
+          "if": {"properties":{"classification":{"const":"mixed"}},"required":["classification"]},
+          "then": {"$ref":"#/$defs/mixedDisclosure"}
+        }
+      ]
+    },
+    "publicDisclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification"],
+      "properties": {"classification":{"const":"public"}}
+    },
+    "mixedDisclosure": {
+      "description": "A public record that relies on withheld evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification","restrictions"],
+      "properties": {"classification":{"const":"mixed"},"restrictions":{"$ref":"#/$defs/someTexts"}}
+    },
+    "recusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId","conflict","scope","replacement"],
+      "properties": {
+        "actorId": {"$ref":"#/$defs/actorId"},
+        "conflict": {"$ref":"#/$defs/text"},
+        "scope": {"$ref":"#/$defs/text"},
+        "replacement": {"$ref":"#/$defs/replacement"}
+      }
+    },
+    "replacement": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind":{"enum":["designated","not-required","pending"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"kind":{"const":"designated"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/designatedReplacement"}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"not-required"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/noReplacement"}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"pending"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/pendingReplacement"}
+        }
+      ]
+    },
+    "designatedReplacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","actorId","process"],
+      "properties": {"kind":{"const":"designated"},"actorId":{"$ref":"#/$defs/actorId"},"process":{"$ref":"#/$defs/text"}}
+    },
+    "noReplacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","reason"],
+      "properties": {"kind":{"const":"not-required"},"reason":{"$ref":"#/$defs/text"}}
+    },
+    "pendingReplacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {"kind":{"const":"pending"}}
+    },
+    "scope": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind":{"enum":["entries","complete-intake"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"kind":{"const":"entries"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/entriesScope"}
+        },
+        {
+          "if": {"properties":{"kind":{"const":"complete-intake"}},"required":["kind"]},
+          "then": {"$ref":"#/$defs/completeIntakeScope"}
+        }
+      ]
+    },
+    "entriesScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","description","manifests"],
+      "properties": {
+        "kind": {"const":"entries"},
+        "description": {"$ref":"#/$defs/text"},
+        "manifests": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/manifestEntries"}}
+      }
+    },
+    "manifestEntries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifestId","manifestRevisionId","entryKeys"],
+      "properties": {
+        "manifestId": {"$ref":"#/$defs/manifestId"},
+        "manifestRevisionId": {"$ref":"#/$defs/revisionId"},
+        "entryKeys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type":"string","minLength":1,"pattern":"\\S"}
+        }
+      }
+    },
+    "completeIntakeScope": {
+      "description": "Every entry of every part pinned by one multipart (v2) Intake Disposition, whose partsDigest and part count are repeated here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","description","intake","manifest","partCount","partsDigest","entryCount"],
+      "properties": {
+        "kind": {"const":"complete-intake"},
+        "description": {"$ref":"#/$defs/text"},
+        "intake": {"$ref":"#/$defs/intakePin"},
+        "manifest": {"$ref":"#/$defs/manifestPin"},
+        "partCount": {"type":"integer","minimum":2,"maximum":3800},
+        "partsDigest": {"$ref":"#/$defs/sha256"},
+        "entryCount": {"type":"integer","minimum":2,"maximum":9007199254740991}
+      }
+    },
+    "exclusion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifestId","manifestRevisionId","entryKey","clauseKey","reason"],
+      "properties": {
+        "manifestId": {"$ref":"#/$defs/manifestId"},
+        "manifestRevisionId": {"$ref":"#/$defs/revisionId"},
+        "entryKey": {"$ref":"#/$defs/text"},
+        "clauseKey": {"$ref":"#/$defs/clauseKey"},
+        "reason": {"$ref":"#/$defs/text"}
+      }
+    },
+    "incompleteCoverage": {
+      "description": "An explicit clause lets this coverage pass. It stays incomplete.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId","findingRevisionId","clauseKey","coverage","statement"],
+      "properties": {
+        "findingId": {"$ref":"#/$defs/findingId"},
+        "findingRevisionId": {"$ref":"#/$defs/revisionId"},
+        "clauseKey": {"$ref":"#/$defs/clauseKey"},
+        "coverage": {"const":"incomplete"},
+        "statement": {"$ref":"#/$defs/text"}
+      }
+    },
+    "publicDownload": {
+      "description": "The policy consequence of Core admission, for the admitted scope only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action","trigger","appliesTo","furtherApproval"],
+      "properties": {
+        "action": {"const":"public-download"},
+        "trigger": {"const":"core-admission"},
+        "appliesTo": {"const":"admitted-scope-only"},
+        "furtherApproval": {"const":"none"}
+      }
+    },
+    "registryScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description","limitations"],
+      "properties": {"description":{"$ref":"#/$defs/text"},"limitations":{"$ref":"#/$defs/someTexts"}}
+    },
+    "registryFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retained","state","statement"],
+      "properties": {
+        "retained": {"const":false},
+        "state": {"enum":["not-retained","unavailable","not-acquired","restricted","outside-scope"]},
+        "statement": {"$ref":"#/$defs/text"}
+      }
+    },
+    "coreAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["archiveRecord","intake","scope","access","publicDownload","incompleteCoverage"],
+      "properties": {
+        "archiveRecord": {"$ref":"#/$defs/archiveRecordPin"},
+        "intake": {"$ref":"#/$defs/intakePin"},
+        "scope": {"$ref":"#/$defs/scope"},
+        "access": {"$ref":"#/$defs/accessPin"},
+        "publicDownload": {"$ref":"#/$defs/publicDownload"},
+        "incompleteCoverage": {"type":"array","items":{"$ref":"#/$defs/incompleteCoverage"}}
+      }
+    },
+    "partialCoreAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["archiveRecord","intake","scope","access","publicDownload","incompleteCoverage"],
+      "properties": {
+        "archiveRecord": {"$ref":"#/$defs/archiveRecordPin"},
+        "intake": {"$ref":"#/$defs/intakePin"},
+        "scope": {"$ref":"#/$defs/entriesScope"},
+        "access": {"$ref":"#/$defs/accessPin"},
+        "publicDownload": {"$ref":"#/$defs/publicDownload"},
+        "incompleteCoverage": {"type":"array","items":{"$ref":"#/$defs/incompleteCoverage"}}
+      }
+    },
+    "registryAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["archiveRecord","scope","files"],
+      "properties": {
+        "archiveRecord": {"$ref":"#/$defs/archiveRecordPin"},
+        "scope": {"$ref":"#/$defs/registryScope"},
+        "files": {"$ref":"#/$defs/registryFiles"}
+      }
+    },
+    "coreDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","core"],
+      "properties": {"outcome":{"const":"core"},"core":{"$ref":"#/$defs/coreAdmission"}}
+    },
+    "registryDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","registry"],
+      "properties": {"outcome":{"const":"registry"},"registry":{"$ref":"#/$defs/registryAdmission"}}
+    },
+    "bothDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","core","registry"],
+      "properties": {
+        "outcome": {"const":"both"},
+        "core": {"$ref":"#/$defs/coreAdmission"},
+        "registry": {"$ref":"#/$defs/registryAdmission"}
+      }
+    },
+    "partialDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","core","permittedBy","exclusions"],
+      "properties": {
+        "outcome": {"const":"partial"},
+        "core": {"$ref":"#/$defs/partialCoreAdmission"},
+        "permittedBy": {"$ref":"#/$defs/clauseKey"},
+        "exclusions": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/exclusion"}}
+      }
+    },
+    "deferredDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","considered","state","openConditions"],
+      "properties": {
+        "outcome": {"const":"deferred"},
+        "considered": {"$ref":"#/$defs/archiveClasses"},
+        "state": {"const":"open"},
+        "openConditions": {"$ref":"#/$defs/someTexts"}
+      }
+    },
+    "declinedDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","considered","reconsideration"],
+      "properties": {
+        "outcome": {"const":"declined"},
+        "considered": {"$ref":"#/$defs/archiveClasses"},
+        "reconsideration": {"const":"permitted"}
+      }
+    },
+    "withdrawnDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","considered","effect"],
+      "properties": {
+        "outcome": {"const":"withdrawn"},
+        "considered": {"$ref":"#/$defs/archiveClasses"},
+        "effect": {"const":"request-only"}
+      }
+    },
+    "supersededDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome","replacement"],
+      "properties": {"outcome":{"const":"superseded"},"replacement":{"$ref":"#/$defs/replacementDisposition"}}
+    },
+    "disposition": {
+      "type": "object",
+      "required": ["outcome"],
+      "properties": {"outcome":{"enum":["core","registry","both","partial","deferred","declined","withdrawn","superseded"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"outcome":{"const":"core"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/coreDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"registry"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/registryDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"both"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/bothDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"partial"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/partialDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"deferred"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/deferredDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"declined"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/declinedDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"withdrawn"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/withdrawnDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"superseded"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/supersededDisposition"}
+        }
+      ]
+    },
+    "replacementDisposition": {
+      "description": "The new outcome. A submitter's withdrawal cannot replace a curator's decision.",
+      "type": "object",
+      "required": ["outcome"],
+      "properties": {"outcome":{"enum":["core","registry","both","partial","deferred","declined"]}},
+      "allOf": [
+        {
+          "if": {"properties":{"outcome":{"const":"core"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/coreDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"registry"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/registryDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"both"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/bothDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"partial"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/partialDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"deferred"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/deferredDisposition"}
+        },
+        {
+          "if": {"properties":{"outcome":{"const":"declined"}},"required":["outcome"]},
+          "then": {"$ref":"#/$defs/declinedDisposition"}
+        }
+      ]
+    },
+    "priorDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decisionId","decisionRevisionId","relation","reason"],
+      "properties": {
+        "decisionId": {"$ref":"#/$defs/decisionId"},
+        "decisionRevisionId": {"$ref":"#/$defs/revisionId"},
+        "relation": {"enum":["reconsiders","withdraws","supersedes","corrects","reaffirms"]},
+        "reason": {"$ref":"#/$defs/text"},
+        "reassessment": {"$ref":"#/$defs/reassessmentPin"}
+      }
+    },
+    "policyClause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clauseKey","kind","statement"],
+      "properties": {
+        "clauseKey": {"$ref":"#/$defs/clauseKey"},
+        "kind": {
+          "enum": [
+            "criterion",
+            "procedure",
+            "permits-partial",
+            "permits-incomplete-coverage",
+            "excludes-entries",
+            "access"
+          ]
+        },
+        "statement": {"$ref":"#/$defs/text"}
+      }
+    },
+    "admissionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "policyId",
+        "revisionId",
+        "collectionId",
+        "policyVersion",
+        "title",
+        "archiveClasses",
+        "clauses",
+        "publishedBy",
+        "effectiveFrom"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"admission-policy"},
+        "policyId": {"$ref":"#/$defs/policyId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "previousRevisionId": {"$ref":"#/$defs/revisionId"},
+        "revisionReason": {"$ref":"#/$defs/text"},
+        "policyVersion": {"$ref":"#/$defs/token"},
+        "title": {"$ref":"#/$defs/text"},
+        "archiveClasses": {"$ref":"#/$defs/archiveClasses"},
+        "clauses": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/policyClause"}},
+        "publishedBy": {"$ref":"#/$defs/attribution"},
+        "effectiveFrom": {"$ref":"#/$defs/instant"}
+      },
+      "dependentRequired": {"previousRevisionId":["revisionReason"],"revisionReason":["previousRevisionId"]}
+    },
+    "archiveCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "candidateId",
+        "revisionId",
+        "collectionId",
+        "proposedClasses",
+        "subject",
+        "proposedScope",
+        "submittedBy",
+        "evidence",
+        "openQuestions",
+        "submittedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"archive-candidate"},
+        "candidateId": {"$ref":"#/$defs/candidateId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "previousRevisionId": {"$ref":"#/$defs/revisionId"},
+        "revisionReason": {"$ref":"#/$defs/text"},
+        "proposedClasses": {"$ref":"#/$defs/archiveClasses"},
+        "subject": {"$ref":"#/$defs/subject"},
+        "proposedScope": {"$ref":"#/$defs/text"},
+        "submittedBy": {"$ref":"#/$defs/submitAuthority"},
+        "discoveredBy": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind":{"enum":["source","process"]}},
+          "allOf": [
+            {
+              "if": {"properties":{"kind":{"const":"source"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/sourceDiscovery"}
+            },
+            {
+              "if": {"properties":{"kind":{"const":"process"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/processDiscovery"}
+            }
+          ]
+        },
+        "intake": {"$ref":"#/$defs/intakePin"},
+        "significance": {"$ref":"#/$defs/someTexts"},
+        "lossRisk": {"$ref":"#/$defs/someTexts"},
+        "evidence": {"$ref":"#/$defs/evidenceList"},
+        "openQuestions": {"$ref":"#/$defs/texts"},
+        "submittedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      },
+      "dependentRequired": {"previousRevisionId":["revisionReason"],"revisionReason":["previousRevisionId"]}
+    },
+    "sourceDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","sourceId"],
+      "properties": {"kind":{"const":"source"},"sourceId":{"$ref":"#/$defs/sourceId"}}
+    },
+    "processDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","process"],
+      "properties": {"kind":{"const":"process"},"process":{"$ref":"#/$defs/text"}}
+    },
+    "criterionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clauseKey","result","note"],
+      "properties": {
+        "clauseKey": {"$ref":"#/$defs/clauseKey"},
+        "result": {"enum":["met","not-met","unknown","not-applicable"]},
+        "note": {"$ref":"#/$defs/text"}
+      }
+    },
+    "eligibilityEvaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","outcome","criteria"],
+      "properties": {
+        "kind": {"const":"eligibility"},
+        "outcome": {"enum":["eligible-core","eligible-registry","eligible-both","ineligible","pending","not-assessable"]},
+        "criteria": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/criterionResult"}}
+      }
+    },
+    "portfolioEvaluation": {
+      "description": "Contribution to the collection in words. It carries no score.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","contribution"],
+      "properties": {
+        "kind": {"const":"portfolio"},
+        "contribution": {"$ref":"#/$defs/text"},
+        "redundancy": {"$ref":"#/$defs/text"},
+        "sustainability": {"$ref":"#/$defs/text"}
+      }
+    },
+    "admissionAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "admissionAssessmentId",
+        "revisionId",
+        "collectionId",
+        "candidate",
+        "policy",
+        "considered",
+        "scope",
+        "evaluation",
+        "assessedBy",
+        "rationale",
+        "evidence",
+        "findings",
+        "uncertainty",
+        "assessedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"admission-assessment"},
+        "admissionAssessmentId": {"$ref":"#/$defs/admissionAssessmentId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "policy": {"$ref":"#/$defs/policyUse"},
+        "considered": {"$ref":"#/$defs/archiveClasses"},
+        "scope": {"$ref":"#/$defs/text"},
+        "evaluation": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind":{"enum":["eligibility","portfolio"]}},
+          "allOf": [
+            {
+              "if": {"properties":{"kind":{"const":"eligibility"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/eligibilityEvaluation"}
+            },
+            {
+              "if": {"properties":{"kind":{"const":"portfolio"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/portfolioEvaluation"}
+            }
+          ]
+        },
+        "assessedBy": {"$ref":"#/$defs/attribution"},
+        "rationale": {"$ref":"#/$defs/text"},
+        "evidence": {"$ref":"#/$defs/evidenceList"},
+        "findings": {"type":"array","items":{"$ref":"#/$defs/findingCitation"}},
+        "uncertainty": {"$ref":"#/$defs/texts"},
+        "assessedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      }
+    },
+    "admissionReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "reviewId",
+        "revisionId",
+        "collectionId",
+        "candidate",
+        "policy",
+        "considered",
+        "scope",
+        "reviewers",
+        "recordedBy",
+        "assessments",
+        "evidence",
+        "findings",
+        "uncertainty",
+        "conflicts",
+        "missingInformation",
+        "dissent",
+        "recusals",
+        "conclusion",
+        "conditions",
+        "reviewedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"admission-review"},
+        "reviewId": {"$ref":"#/$defs/reviewId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "policy": {"$ref":"#/$defs/policyUse"},
+        "considered": {"$ref":"#/$defs/archiveClasses"},
+        "scope": {"$ref":"#/$defs/text"},
+        "reviewers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["actorId"],
+            "properties": {"actorId":{"$ref":"#/$defs/actorId"},"disclosedConflict":{"$ref":"#/$defs/text"}}
+          }
+        },
+        "recordedBy": {"$ref":"#/$defs/attribution"},
+        "assessments": {"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/assessmentPin"}},
+        "evidence": {"$ref":"#/$defs/evidenceList"},
+        "findings": {"type":"array","items":{"$ref":"#/$defs/findingCitation"}},
+        "uncertainty": {"$ref":"#/$defs/texts"},
+        "conflicts": {"type":"array","items":{"$ref":"#/$defs/evidenceConflict"}},
+        "missingInformation": {"$ref":"#/$defs/texts"},
+        "dissent": {"$ref":"#/$defs/texts"},
+        "recusals": {"type":"array","items":{"$ref":"#/$defs/recusal"}},
+        "conclusion": {
+          "description": "A recommendation, never a decision.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["recommends","rationale"],
+          "properties": {
+            "recommends": {"enum":["core","registry","both","partial","deferred","declined"]},
+            "rationale": {"$ref":"#/$defs/text"}
+          }
+        },
+        "conditions": {"$ref":"#/$defs/texts"},
+        "reviewedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      }
+    },
+    "admissionDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "decisionId",
+        "revisionId",
+        "collectionId",
+        "candidate",
+        "disposition",
+        "scope",
+        "authority",
+        "policy",
+        "rationale",
+        "evidence",
+        "findings",
+        "uncertainty",
+        "conflicts",
+        "assessments",
+        "reviews",
+        "recusals",
+        "conditions",
+        "decidedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"admission-decision"},
+        "decisionId": {"$ref":"#/$defs/decisionId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "disposition": {"$ref":"#/$defs/disposition"},
+        "scope": {"$ref":"#/$defs/text"},
+        "authority": {"$ref":"#/$defs/decisionAuthority"},
+        "policy": {"$ref":"#/$defs/policyUse"},
+        "rationale": {"$ref":"#/$defs/text"},
+        "evidence": {"$ref":"#/$defs/evidenceList"},
+        "findings": {"type":"array","items":{"$ref":"#/$defs/findingCitation"}},
+        "uncertainty": {"$ref":"#/$defs/texts"},
+        "conflicts": {"type":"array","items":{"$ref":"#/$defs/evidenceConflict"}},
+        "assessments": {"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/assessmentPin"}},
+        "reviews": {"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/reviewPin"}},
+        "recusals": {"type":"array","items":{"$ref":"#/$defs/recusal"}},
+        "conditions": {"$ref":"#/$defs/texts"},
+        "prior": {"$ref":"#/$defs/priorDecision"},
+        "decidedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["disposition"],
+            "properties": {
+              "disposition": {"type":"object","required":["outcome"],"properties":{"outcome":{"const":"superseded"}}}
+            }
+          },
+          "then": {
+            "required": ["prior"],
+            "properties": {
+              "prior": {"type":"object","properties":{"relation":{"enum":["supersedes","corrects","reaffirms"]}}}
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["disposition"],
+            "properties": {
+              "disposition": {"type":"object","required":["outcome"],"properties":{"outcome":{"const":"withdrawn"}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "authority": {"type":"object","properties":{"action":{"const":"admission.submit"}}},
+              "prior": {"type":"object","properties":{"relation":{"const":"withdraws"}}}
+            }
+          },
+          "else": {
+            "properties": {
+              "authority": {"type":"object","properties":{"action":{"const":"admission.decide"}}},
+              "policy": {"type":"object","properties":{"clauseKeys":{"type":"array","minItems":1}}}
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["disposition"],
+            "properties": {
+              "disposition": {
+                "type": "object",
+                "required": ["outcome"],
+                "properties": {"outcome":{"enum":["core","registry","both","partial","deferred","declined"]}}
+              }
+            }
+          },
+          "then": {"properties":{"prior":{"type":"object","properties":{"relation":{"const":"reconsiders"}}}}}
+        }
+      ]
+    },
+    "determinationBasis": {
+      "description": "What the determination rests on, in words. An evidence link alone is no permission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grounds","statement","evidence"],
+      "properties": {
+        "grounds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type":"string","enum":["rights","legal","privacy","security","policy","insufficient-evidence"]}
+        },
+        "statement": {"$ref":"#/$defs/text"},
+        "evidence": {"$ref":"#/$defs/evidenceList"}
+      }
+    },
+    "accessDetermination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "determinationId",
+        "revisionId",
+        "collectionId",
+        "action",
+        "scope",
+        "result",
+        "basis",
+        "authority",
+        "conditions",
+        "findings",
+        "uncertainty",
+        "notDetermined",
+        "determinedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"access-determination"},
+        "determinationId": {"$ref":"#/$defs/determinationId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "action": {"const":"public-download"},
+        "scope": {"$ref":"#/$defs/scope"},
+        "result": {"enum":["allowed","restricted","denied","unknown"]},
+        "basis": {"$ref":"#/$defs/determinationBasis"},
+        "authority": {"$ref":"#/$defs/determineAuthority"},
+        "conditions": {"$ref":"#/$defs/texts"},
+        "findings": {"type":"array","items":{"$ref":"#/$defs/findingCitation"}},
+        "uncertainty": {"$ref":"#/$defs/texts"},
+        "notDetermined": {
+          "description": "Dimensions this record never grants.",
+          "const": ["redistribution","mirroring","modification","execution"]
+        },
+        "previousDetermination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["determinationId","determinationRevisionId","reason"],
+          "properties": {
+            "determinationId": {"$ref":"#/$defs/determinationId"},
+            "determinationRevisionId": {"$ref":"#/$defs/revisionId"},
+            "reason": {"$ref":"#/$defs/text"}
+          }
+        },
+        "determinedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      },
+      "allOf": [
+        {
+          "if": {"properties":{"result":{"const":"allowed"}},"required":["result"]},
+          "then": {"properties":{"basis":{"type":"object","properties":{"evidence":{"type":"array","minItems":1}}}}}
+        },
+        {
+          "if": {"properties":{"result":{"const":"restricted"}},"required":["result"]},
+          "then": {"properties":{"conditions":{"type":"array","minItems":1}}}
+        },
+        {
+          "if": {"properties":{"result":{"const":"unknown"}},"required":["result"]},
+          "then": {"properties":{"uncertainty":{"type":"array","minItems":1}}}
+        }
+      ]
+    },
+    "admissionReassessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "reassessmentId",
+        "revisionId",
+        "collectionId",
+        "candidate",
+        "decision",
+        "trigger",
+        "requestedBy",
+        "reason",
+        "evidence",
+        "effectOnPriorDecision",
+        "openedAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"admission-reassessment"},
+        "reassessmentId": {"$ref":"#/$defs/reassessmentId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "decision": {"$ref":"#/$defs/decisionPin"},
+        "trigger": {
+          "enum": [
+            "new-evidence",
+            "correction",
+            "policy-change",
+            "rights-change",
+            "artifact-recovery",
+            "key-compromise",
+            "conflict-of-interest",
+            "appeal",
+            "access-change"
+          ]
+        },
+        "access": {"$ref":"#/$defs/determinationPin"},
+        "requestedBy": {"$ref":"#/$defs/decisionAuthority"},
+        "reason": {"$ref":"#/$defs/text"},
+        "evidence": {"$ref":"#/$defs/evidenceList"},
+        "effectOnPriorDecision": {"const":"none"},
+        "openedAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      },
+      "allOf": [
+        {
+          "if": {"properties":{"trigger":{"const":"access-change"}},"required":["trigger"]},
+          "then": {"required":["access"],"properties":{"access":{"$ref":"#/$defs/determinationPin"}}}
+        }
+      ]
+    },
+    "archiveLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relation","archiveClass","archiveRecord"],
+      "properties": {
+        "relation": {"enum":["dual-representation","earlier-record","replaces"]},
+        "archiveClass": {"enum":["core","historical-registry"]},
+        "archiveRecord": {"$ref":"#/$defs/archiveRecordPin"}
+      }
+    },
+    "coreArchiveRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "archiveRecordId",
+        "revisionId",
+        "collectionId",
+        "archiveClass",
+        "decision",
+        "candidate",
+        "policy",
+        "subject",
+        "intake",
+        "scope",
+        "coverage",
+        "access",
+        "publicDownload",
+        "incompleteCoverage",
+        "links",
+        "doesNotImply",
+        "createdAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"core-archive-record"},
+        "archiveRecordId": {"$ref":"#/$defs/archiveRecordId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "archiveClass": {"const":"core"},
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decisionId","decisionRevisionId","outcome"],
+          "properties": {
+            "decisionId": {"$ref":"#/$defs/decisionId"},
+            "decisionRevisionId": {"$ref":"#/$defs/revisionId"},
+            "outcome": {"enum":["core","both","partial"]}
+          }
+        },
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "policy": {"$ref":"#/$defs/policyUse"},
+        "subject": {"$ref":"#/$defs/subject"},
+        "intake": {"$ref":"#/$defs/intakePin"},
+        "scope": {"$ref":"#/$defs/scope"},
+        "coverage": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind":{"enum":["stated-scope","partial"]}},
+          "allOf": [
+            {
+              "if": {"properties":{"kind":{"const":"stated-scope"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/statedCoverage"}
+            },
+            {
+              "if": {"properties":{"kind":{"const":"partial"}},"required":["kind"]},
+              "then": {"$ref":"#/$defs/partialCoverage"}
+            }
+          ]
+        },
+        "access": {"$ref":"#/$defs/accessPin"},
+        "publicDownload": {"$ref":"#/$defs/publicDownload"},
+        "incompleteCoverage": {"type":"array","items":{"$ref":"#/$defs/incompleteCoverage"}},
+        "links": {"type":"array","items":{"$ref":"#/$defs/archiveLink"}},
+        "doesNotImply": {"const":["rights","authenticity","integrity","safety","preservation","retrievability"]},
+        "createdAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      }
+    },
+    "statedCoverage": {
+      "description": "Every entry of the stated scope. No claim about the whole model or release.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {"kind":{"const":"stated-scope"}}
+    },
+    "partialCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind","permittedBy","exclusions"],
+      "properties": {
+        "kind": {"const":"partial"},
+        "permittedBy": {"$ref":"#/$defs/clauseKey"},
+        "exclusions": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/exclusion"}}
+      }
+    },
+    "registryArchiveRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "archiveRecordId",
+        "revisionId",
+        "collectionId",
+        "archiveClass",
+        "decision",
+        "candidate",
+        "policy",
+        "subject",
+        "scope",
+        "files",
+        "links",
+        "doesNotImply",
+        "createdAt",
+        "disclosure"
+      ],
+      "properties": {
+        "schemaVersion": {"const":"1"},
+        "recordType": {"const":"registry-archive-record"},
+        "archiveRecordId": {"$ref":"#/$defs/archiveRecordId"},
+        "revisionId": {"$ref":"#/$defs/revisionId"},
+        "collectionId": {"$ref":"#/$defs/collectionId"},
+        "archiveClass": {"const":"historical-registry"},
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decisionId","decisionRevisionId","outcome"],
+          "properties": {
+            "decisionId": {"$ref":"#/$defs/decisionId"},
+            "decisionRevisionId": {"$ref":"#/$defs/revisionId"},
+            "outcome": {"enum":["registry","both"]}
+          }
+        },
+        "candidate": {"$ref":"#/$defs/candidatePin"},
+        "policy": {"$ref":"#/$defs/policyUse"},
+        "subject": {"$ref":"#/$defs/subject"},
+        "scope": {"$ref":"#/$defs/registryScope"},
+        "files": {"$ref":"#/$defs/registryFiles"},
+        "links": {"type":"array","items":{"$ref":"#/$defs/archiveLink"}},
+        "doesNotImply": {"const":["file-possession","file-availability","rights","authenticity","integrity","safety"]},
+        "createdAt": {"$ref":"#/$defs/instant"},
+        "disclosure": {"$ref":"#/$defs/disclosure"}
+      }
+    }
+  }
+}
