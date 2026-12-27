@@ -100,14 +100,17 @@ const authority = ({ grant }) => ({
  * publicGaps and sealedGaps count independent incomplete files. FindingRecord has
  * no disclosure field. Restricted observations use private storage with a later
  * embargo so releasing the ordinary seals at RELEASE_AT leaves them withheld.
- * count sets a minimum file count (at least 13 for multiple parts). Use a new
- * operationRef per run. facts is the verified snapshot, read() refreshes it.
+ * count sets a minimum file count (at least 13 for multiple parts). missingLast
+ * marks the entry omitted by the partial builder as missing in the publication.
+ * Use a new operationRef per run. facts is the verified snapshot. After release
+ * use { ...run, facts: await run.read() } to build a new decision. readWithheld()
+ * returns current private citations for assertions in trusted test code.
  * findings.public, findings.sealed and findings.restricted hold FindingRecords.
  * Private Findings and their IDs are test probes, never public response data.
  */
 export async function publishIntake(store, {
   operationRef = "inspection", public: visible = false, sealed = false, restricted = false,
-  publicGaps = 0, sealedGaps = 0, count = 13,
+  publicGaps = 0, sealedGaps = 0, count = 13, missingLast = false,
 } = {}) {
   for (const n of [publicGaps, sealedGaps, count]) assert.ok(Number.isSafeInteger(n) && n >= 0);
   const actor = { id: "inspector" };
@@ -118,7 +121,7 @@ export async function publishIntake(store, {
   if (sealed || sealedGaps || restricted) {
     request.embargo = { sealId: "observations", releaseAt: sealed || sealedGaps ? RELEASE_AT : restrictedUntil };
   }
-  const files = Array.from({ length: Math.max(count, 13, publicGaps + sealedGaps + 3) }, (_, i) => ({
+  const files = Array.from({ length: Math.max(count, 13, publicGaps + sealedGaps + 3 + Number(missingLast)) }, (_, i) => ({
     path: `input-${i}.pkl`, size: i + 1, sha256: canonicalDigest(i), findings: [], incomplete: false,
   }));
   // Projection emits one observation per scanner finding and one summary per
@@ -145,6 +148,10 @@ export async function publishIntake(store, {
   const [, first, disposition] = projection.publicRecords;
   const parts = [first, ...(projection.continuations ?? [])];
   assert.ok(parts.length > 1);
+  if (missingLast) {
+    parts.at(-1).components.at(-1).presence = "missing";
+    disposition.partsDigest = canonicalDigest(parts.map(part => canonicalDigest(part)));
+  }
   const observations = projection.publicRecords.splice(3);
   assert.equal(observations.length, groups.length);
   const findings = { public: [], sealed: [], restricted: [] };
@@ -168,14 +175,26 @@ export async function publishIntake(store, {
   });
   assert.equal(result.status, "succeeded", JSON.stringify(result.error));
   const read = () => store.transact(tx => readAdmissionIntake(tx, disposition.revisionId));
+  const readWithheld = () => store.transact(tx => claimIntake.admission.withheld(tx, operationRef));
   const facts = await read();
   assert.equal(facts.operationRef, operationRef);
   assert.equal(facts.disposition, "accepted-for-review");
   assert.equal(facts.entries.length, files.length);
   assert.deepEqual(facts.manifests.map(m => m.sha256), parts.map(part => canonicalDigest(part)));
-  assert.deepEqual(facts.findings.map(f => f.findingId).sort(), findings.public.map(f => f.findingId).sort());
+  assert.equal(facts.entries.at(-1).presence, missingLast ? "missing" : "present");
+  // Check the persisted partition, including the exact revision and manifest.
+  // A successful receipt alone cannot establish that a seal was retained.
+  const pins = records => records.map(({ findingId, revisionId, manifest }) =>
+    [findingId, revisionId, manifest.manifestRevisionId]).sort();
+  assert.deepEqual(facts.findings.map(f => [f.findingId, f.revisionId, f.manifestRevisionId]).sort(),
+    pins(findings.public));
+  const withheld = await readWithheld();
+  assert.deepEqual(withheld.map(f => [f.findingId, f.findingRevisionId, f.manifestRevisionId]).sort(),
+    pins([...findings.sealed, ...findings.restricted]));
+  assert.equal(withheld.filter(f => f.incomplete).length, sealedGaps);
+  assert.equal(facts.findings.filter(f => f.incomplete).length, publicGaps);
   const intake = { intakeId: facts.intakeId, intakeRevisionId: facts.intakeRevisionId };
-  return { operationRef, result, actor, grant, authorizer, disposition, parts, findings, facts, intake, read };
+  return { operationRef, result, actor, grant, authorizer, disposition, parts, findings, facts, intake, read, readWithheld };
 }
 
 // Validate independent copies so mutating a pin for a negative test never
