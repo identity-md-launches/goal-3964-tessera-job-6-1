@@ -39,7 +39,9 @@ const same = (a: unknown, b: unknown) => canonicalize(a) === canonicalize(b);
 
 export function checkAdmissionRow(row: StoreRow): void {
   if (!isAdmissionType(row.recordType)) return;
-  const result = validateAdmissionRecord(row.record);
+  // Canonical parsing creates null-prototype objects. AJV uniqueItems
+  // compares nested values using Object.prototype.valueOf.
+  const result = validateAdmissionRecord(structuredClone(row.record));
   if (!result.valid || result.value.recordType !== row.recordType
     || admissionSubjectIdOf(result.value) !== row.subjectId || result.value.revisionId !== row.revisionId
     || admissionPreviousRevisionOf(result.value) !== row.previousRevisionId
@@ -66,14 +68,34 @@ export function bindAdmissionWriter(tx: StoreTransaction, writer: Writer): Store
 }
 
 async function validateLinks(reader: AdmissionReader, batch: Map<string, AdmissionRecord>, record: AdmissionRecord) {
-  const resolved = new Map<string, StoreRow["record"]>();
-  for (const ref of admissionReferences(record)) {
+  const byRevision = new Map<string, StoreRow>();
+  const bySubject = new Map<string, StoreRow>();
+  const refs = admissionReferences(record);
+  for (const ref of refs) {
     const revision = ref.revisionId ?? (await reader.head(ref.id))?.revisionId;
+    requireValid(revision);
+    if (batch.has(revision)) continue;
+    const row = byRevision.get(revision) ?? await reader.revision(revision);
+    requireValid(row);
+    byRevision.set(revision, row);
+    if (!ref.revisionId) bySubject.set(row.subjectId, row);
+  }
+  checkAdmissionLinks(batch, record, byRevision, bySubject, refs);
+}
+
+// The archive reader supplies the prefix before this operation. The live
+// writer fetches just the same pins from the transaction's snapshot.
+export function checkAdmissionLinks(batch: ReadonlyMap<string, AdmissionRecord>, record: AdmissionRecord,
+  byRevision: ReadonlyMap<string, StoreRow>, heads: ReadonlyMap<string, StoreRow>,
+  refs: ReturnType<typeof admissionReferences> = admissionReferences(record)): void {
+  const resolved = new Map<string, StoreRow["record"]>();
+  for (const ref of refs) {
+    const revision = ref.revisionId ?? heads.get(ref.id)?.revisionId;
     requireValid(revision);
     const local = batch.get(revision);
     // Historical links must already exist, unlike the reciprocal archive pins.
     if (/^\/(prior|previousDetermination)\//.test(ref.field)) requireValid(!local);
-    const row = local ? null : await reader.revision(revision);
+    const row = byRevision.get(revision);
     const target = local ?? row?.record;
     requireValid(target && target.revisionId === revision && target.recordType === ref.type
       && (local ? admissionSubjectIdOf(local) : row?.subjectId) === ref.id);
