@@ -364,8 +364,9 @@ export interface WriteOptions {
   readonly signal?: AbortSignal;
 }
 
-export interface RevisionRef {
-  readonly recordType: RecordType;
+/** Generic writes validate canonical records. Public receipts cover both families. */
+export interface RevisionRef<T extends RecordType | AdmissionRecordType = RecordType> {
+  readonly recordType: T;
   readonly subjectId: SubjectId;
   readonly revisionId: RevisionId;
   readonly previousRevisionId: RevisionId | null;
@@ -381,10 +382,12 @@ export interface OperationReceipt {
   readonly requestDigest: Sha256Hex;
   readonly committedAt: string;
   /** In request order. */
-  readonly revisions: readonly RevisionRef[];
+  readonly revisions: readonly LedgerRevisionRef[];
   /** Inclusive sequence range of the history events this operation appended. */
   readonly events: { readonly first: number; readonly last: number };
 }
+
+export type LedgerRevisionRef = RevisionRef<RecordType | AdmissionRecordType>;
 
 export type OperationResult =
   | { readonly status: "succeeded"; readonly operationRef: OperationRef; readonly replayed: boolean; readonly receipt: OperationReceipt }
@@ -458,7 +461,7 @@ export interface HistoryEvent {
   readonly actorId: ActorId;
   readonly capabilityId: CapabilityId;
   readonly type: HistoryEventType;
-  readonly target: RevisionRef;
+  readonly target: LedgerRevisionRef;
   /** The operation's committedAt. */
   readonly at: string;
   /** Only state changes are recorded, so this is always "succeeded" in v1. */
@@ -556,6 +559,12 @@ export interface StoreReader {
  */
 export interface StoreTransaction extends StoreReader {
   /** Appends rows in order and moves each subject's head to its row. Reads in this transaction see them. */
+  // The generic writer spreads receipt references onto canonical records.
+  // Allow unresolved ledger metadata only alongside a canonical payload.
+  appendRevisions<T extends LedgerRevisionRef["recordType"]>(
+    rows: readonly (Omit<StoredRevision, "recordType"> & RevisionRef<T>)[]
+      & (LedgerRevisionRef["recordType"] extends T ? unknown : never),
+  ): Promise<void>;
   appendRevisions(rows: readonly StoredRevision[]): Promise<void>;
   appendOperation(entry: LedgerEntry): Promise<void>;
   appendEvents(events: readonly HistoryEvent[]): Promise<void>;

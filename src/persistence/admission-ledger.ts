@@ -7,7 +7,7 @@ import {
 import {
   ADMISSION_ACTIONS, COLLECTION_ID_PATTERN, HISTORY_EVENT_TYPE, OPERATION_REF_PATTERN, PersistenceError,
   type AdmissionAction, type Authorizer, type CollectionId, type OperationReceipt, type OperationResult,
-  type OperationsOptions, type RevisionRef, type Store, type StoreReader, type StoreTransaction,
+  type OperationsOptions, type Store, type StoreReader, type StoreTransaction,
 } from "./contracts.js";
 import { claimIntake, intakeClaim, settleIntake } from "./intake-state.js";
 import { canonicalDigest, canonicalize } from "./jcs.js";
@@ -200,7 +200,7 @@ export async function runAdmission<Request>(options: AdmissionLedgerOptions<Requ
         // The generic write port stays closed to admission records. The ledger
         // uses the same wire fields, with the admission type supplied by the row.
         const revisions = rows.map(({ recordType, subjectId, revisionId, previousRevisionId }) =>
-          ({ recordType, subjectId, revisionId, previousRevisionId })) as unknown as readonly RevisionRef[];
+          ({ recordType, subjectId, revisionId, previousRevisionId }));
         const events = { first: counts.events + 1, last: counts.events + rows.length };
         const receipt: OperationReceipt = {
           operationRef, type, actorId, capabilityId, committedAt: current.at,

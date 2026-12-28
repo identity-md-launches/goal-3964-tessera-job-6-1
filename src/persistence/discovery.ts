@@ -1,7 +1,7 @@
 /** Shared query validation, key projection and exclusive keyset pagination. */
 import { readParts } from "./manifest-parts.js";
 import { isProxy } from "node:util/types";
-import { STORE_SUBJECT_FIELDS, type StoreRow } from "./admission-store.js";
+import { isAdmissionType, STORE_SUBJECT_FIELDS, type StoreRow } from "./admission-store.js";
 import {
   DEFAULT_DISCOVERY_PAGE, MAX_DISCOVERY_PAGE, PersistenceError,
   type DiscoveryIndex, type DiscoveryLink, type DiscoveryPage, type DiscoveryQuery,
@@ -176,9 +176,16 @@ export async function discoverStore(reader: StoreReader, query: DiscoveryQuery):
   return { ...result, items } as DiscoveryResult;
 }
 
-/** Compatibility entry point for callers that inspect only canonical rows. */
-export async function discover(reader: StoreReader, query: DiscoveryQuery):
-  Promise<DiscoveryPage<StoredRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>> {
-  return discoverStore(reader, query) as Promise<DiscoveryPage<StoredRevision & {
-    readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>>;
+/** Internal intake lookup. Public callers use discoverStore, which also
+ * supports admission revisions. */
+type IntakeQuery = DiscoveryQuery & { readonly kind: "revision" | "inbound" };
+export function discover(reader: StoreReader, query: IntakeQuery):
+  Promise<DiscoveryPage<StoredRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>>;
+export async function discover(reader: StoreReader, query: DiscoveryQuery): Promise<DiscoveryResult> {
+  const page = await discoverStore(reader, query);
+  if ((query.kind === "revision" || query.kind === "inbound")
+    && page.items.some(item => "record" in item && isAdmissionType(item.recordType))) {
+    throw new PersistenceError("incomplete", "Expected a canonical intake revision");
+  }
+  return page;
 }

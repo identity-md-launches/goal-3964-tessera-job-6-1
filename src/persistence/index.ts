@@ -1,5 +1,7 @@
 /** Public persistence API. The host owns the store and issues capability handles. */
 export * from "./contracts.js";
+export type { LedgerRevisionRef as RevisionRef } from "./contracts.js";
+export type { AdmissionRecord, AdmissionRecordType } from "../contracts/canonical/admission.js";
 export { createPgSqlClient, type PgSqlClientOptions } from "./pg-client.js";
 export type { PersistenceLimits } from "./limits.js";
 
@@ -27,7 +29,7 @@ export const { createOperations, requestDigest } = operations satisfies Operatio
 export const {
   createArchiveService, readArchive, readArchiveDir, writeArchiveDir,
 } = archive satisfies ArchiveApi;
-export { discover, prepareDiscovery } from "./discovery.js";
+export { discoverStore as discover, prepareDiscovery } from "./discovery.js";
 
 /** Admission decision operations: decide and withdraw. */
 export { createAdmissionOperations, type AdmissionOperations, type DecisionRequest } from "./admission-operations.js";
