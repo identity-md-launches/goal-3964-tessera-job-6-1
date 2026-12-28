@@ -1,6 +1,6 @@
 diff --git a/schemas/admission/admission-record.v1.schema.json b/schemas/admission/admission-record.v1.schema.json
 new file mode 100644
-index 0000000..7f310b5
+index 0000000000000000000000000000000000000000..7f310b5e7b361382bf0d62e213fbbffc0d2068dc
 --- /dev/null
 +++ b/schemas/admission/admission-record.v1.schema.json
 @@ -0,0 +1,1442 @@
@@ -1447,7 +1447,7 @@ index 0000000..7f310b5
 +  }
 +}
 diff --git a/scripts/test-postgres.mjs b/scripts/test-postgres.mjs
-index 175931a..d83a9ea 100644
+index 175931ad612bb407192ff963386c365f3bc5ecf2..d83a9eac898ad150650c9078ed5d8cf77e513cc2 100644
 --- a/scripts/test-postgres.mjs
 +++ b/scripts/test-postgres.mjs
 @@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
@@ -1462,27 +1462,62 @@ index 175931a..d83a9ea 100644
    process.exit(1);
 diff --git a/src/admission/current.ts b/src/admission/current.ts
 new file mode 100644
-index 0000000..a560b37
+index 0000000000000000000000000000000000000000..a5c3514446421aca0b38da3f67e1575c94a7b642
 --- /dev/null
 +++ b/src/admission/current.ts
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,218 @@
 +/** Internal, snapshot-local admission state shared by transactions and public reads. */
 +import {
 +  sameArtifactScope, type AccessDeterminationRecord, type AdmissionDecisionRecord,
 +  type AdmissionPolicyRecord, type ArchiveCandidateRecord, type ArtifactScope,
 +  type CandidatePin, type DecisionPin, type DeterminationPin, type PolicyUse,
 +} from "../contracts/canonical/admission.js";
-+import { checkAdmissionRow, type AdmissionReader } from "../persistence/admission-store.js";
++import { scopeKey } from "../contracts/canonical/admission/rules.js";
++import { checkAdmissionRow, type AdmissionReader, type StoreRow } from "../persistence/admission-store.js";
 +import { PersistenceError, type StoreReader } from "../persistence/contracts.js";
++import { verifyParts } from "../persistence/manifest-parts.js";
++import { canonicalDigest } from "../persistence/jcs.js";
 +
 +type Reader = Pick<AdmissionReader, "listRevisions"> & Partial<Pick<StoreReader, "counts">>;
 +
-+// Bucket by pinned revisions and members. The canonical comparator below
-+// decides equality, including the complete-intake counts and digest.
-+function bucket(scope: ArtifactScope): string {
-+  if (scope.kind === "complete-intake") return scope.intake.intakeRevisionId;
-+  return JSON.stringify(scope.manifests.map(part =>
-+    JSON.stringify([part.manifestRevisionId, [...part.entryKeys].sort()])).sort());
++/** Resolve compact pins only from earlier, digest-verified multipart intakes.
++ * Entries always key themselves, even when they precede the disposition.
++ * Keep this index local to one ledger scan, including during archive replay. */
++export function accessScopes() {
++  const aliases = new Map<string, string>();
++
++  function observe(row: StoreRow, history: ReadonlyMap<string, StoreRow>) {
++    const record = row.record;
++    if (record.recordType !== "intake-disposition" || record.schemaVersion !== "2") return;
++    if (row.subjectId !== record.intakeId || row.revisionId !== record.revisionId ||
++        row.sha256 !== canonicalDigest(record)) inconsistent();
++    const parts = record.partRevisionIds.map(id => {
++      const part = history.get(id);
++      if (part?.recordType !== "package-manifest") inconsistent();
++      return part;
++    });
++    verifyParts(record, parts);
++    let entryCount = 0;
++    const members = parts.map(part => {
++      const manifest = part.record;
++      if (manifest.recordType !== "package-manifest") inconsistent();
++      entryCount += manifest.components.length;
++      return { manifestId: manifest.manifestId, manifestRevisionId: manifest.revisionId,
++        entryKeys: manifest.components.map(c => c.entryKey) };
++    });
++    const compact = scopeKey({
++      kind: "complete-intake", manifest: record.manifest,
++      intake: { intakeId: record.intakeId, intakeRevisionId: record.revisionId },
++      partsDigest: record.partsDigest, partCount: parts.length, entryCount,
++    });
++    aliases.set(compact, scopeKey({ kind: "entries", manifests: members }));
++  }
++
++  function key(scope: ArtifactScope) {
++    const raw = scopeKey(scope);
++    return scope.kind === "entries" ? raw : aliases.get(raw);
++  }
++  return { observe, key };
 +}
 +
 +function stale(): never {
@@ -1506,10 +1541,11 @@ index 0000000..a560b37
 +  const policyHeads = new Map<string, Pick<AdmissionPolicyRecord, "collectionId" | "revisionId">>();
 +  const candidates = new Map<string, ArchiveCandidateRecord>();
 +  const decisions = new Map<string, AdmissionDecisionRecord>();
-+  const access = new Map<string, Map<string, AccessDeterminationRecord[]>>();
++  const scopes = accessScopes();
++  const access = new Map<string, Map<string, AccessDeterminationRecord>>();
 +
 +  function latestAccess(collectionId: string, scope: ArtifactScope): AccessDeterminationRecord | null {
-+    return access.get(collectionId)?.get(bucket(scope))?.find(d => sameArtifactScope(d.scope, scope)) ?? null;
++    return access.get(collectionId)?.get(scopes.key(scope) ?? scopeKey(scope)) ?? null;
 +  }
 +
 +  function candidateHead(collectionId: string, candidateId: string): ArchiveCandidateRecord | null {
@@ -1526,6 +1562,7 @@ index 0000000..a560b37
 +    return policies.get(collectionId) ?? null;
 +  }
 +
++  const manifests = new Map<string, StoreRow>();
 +  const total = (await reader.counts?.())?.revisions;
 +  let after = 0;
 +  while (total === undefined || after < total) {
@@ -1537,6 +1574,12 @@ index 0000000..a560b37
 +      if (row.sequence !== ++after || row.recordType !== row.record.recordType) inconsistent();
 +      const record = row.record;
 +      switch (record.recordType) {
++        case "package-manifest":
++          if (record.basis === "intake-observed") manifests.set(row.revisionId, row);
++          break;
++        case "intake-disposition":
++          scopes.observe(row, manifests);
++          break;
 +        case "admission-policy": {
 +          checkAdmissionRow(row);
 +          const { policyId, collectionId, revisionId } = record;
@@ -1574,15 +1617,16 @@ index 0000000..a560b37
 +        case "access-determination": {
 +          checkAdmissionRow(row);
 +          const { collectionId, scope, previousDetermination: pin } = record;
-+          const byScope = access.get(collectionId) ?? new Map<string, AccessDeterminationRecord[]>();
-+          const key = bucket(scope);
-+          const matches = byScope.get(key) ?? [];
-+          const index = matches.findIndex(d => sameArtifactScope(d.scope, scope));
-+          const previous = matches[index];
++          const byScope = access.get(collectionId) ?? new Map<string, AccessDeterminationRecord>();
++          const resolved = scopes.key(scope);
++          // Full store snapshots must contain the pinned multipart history.
++          if (resolved === undefined && total !== undefined) inconsistent();
++          const key = resolved ?? scopeKey(scope);
++          const previous = byScope.get(key);
 +          if (pin && (!previous || pin.determinationId !== previous.determinationId ||
 +              pin.determinationRevisionId !== previous.revisionId)) inconsistent();
-+          matches[index < 0 ? matches.length : index] = record;
-+          byScope.set(key, matches);
++          // Even unlinked legacy determinations supersede by ledger order.
++          byScope.set(key, record);
 +          access.set(collectionId, byScope);
 +          break;
 +        }
@@ -1619,6 +1663,11 @@ index 0000000..a560b37
 +    const current = latestAccess(collectionId, scope);
 +    if (current ? !pin || current.determinationId !== pin.determinationId ||
 +        current.revisionId !== pin.determinationRevisionId : pin !== undefined) stale();
++    // A chain keeps its original wire encoding. The lookup above prevents
++    // an alternate encoding from claiming to be a first determination.
++    if (current && !sameArtifactScope(current.scope, scope)) {
++      throw new PersistenceError("invalid-record", "Use the existing access scope encoding");
++    }
 +    return current ?? undefined;
 +  }
 +
@@ -1637,7 +1686,7 @@ index 0000000..a560b37
 +export type AdmissionCurrent = Awaited<ReturnType<typeof readAdmissionCurrent>>;
 diff --git a/src/admission/gates.ts b/src/admission/gates.ts
 new file mode 100644
-index 0000000..dc7c26f
+index 0000000000000000000000000000000000000000..dc7c26fcaa3d4818792f7735c11414ce01d24ddd
 --- /dev/null
 +++ b/src/admission/gates.ts
 @@ -0,0 +1,202 @@
@@ -1845,7 +1894,7 @@ index 0000000..dc7c26f
 +}
 diff --git a/src/admission/intake.ts b/src/admission/intake.ts
 new file mode 100644
-index 0000000..d858a79
+index 0000000000000000000000000000000000000000..d858a7927fec999e4e48c12df5ee91ed5b85ecde
 --- /dev/null
 +++ b/src/admission/intake.ts
 @@ -0,0 +1,304 @@
@@ -2155,10 +2204,10 @@ index 0000000..d858a79
 +}
 diff --git a/src/admission/views.ts b/src/admission/views.ts
 new file mode 100644
-index 0000000..c1e1a12
+index 0000000000000000000000000000000000000000..22cf9cc9c0d22d50896d56c27f5231795d7615c9
 --- /dev/null
 +++ b/src/admission/views.ts
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,244 @@
 +/**
 + * Public admission views: search over the admission ledger and archive record reads.
 + *
@@ -2319,15 +2368,24 @@ index 0000000..c1e1a12
 +  const asOf = asOfOf(options.asOf);
 +  return await store.read(async (reader: StoreReader) => {
 +    const { revisions: indexedThrough } = await reader.counts();
-+    const rows = await reader.listRevisions(after, limit);
 +    const current = await readAdmissionCurrent(reader, asOf);
-+    const items = rows
-+      .filter(row => options.recordType === undefined || row.recordType === options.recordType)
-+      .filter(row => isAdmissionType(row.recordType) || row.recordType === "intake-disposition")
-+      .map(row => describe(row, current));
-+    const last = rows.at(-1);
-+    const more = rows.length === limit && last !== undefined && last.sequence < indexedThrough;
-+    return { items, nextCursor: more && last ? `seq:${last.sequence}` : null, freshness: { indexedThrough, asOf } };
++    const items: AdmissionSearchItem[] = [];
++    const freshness = { indexedThrough, asOf };
++    let position = after;
++    while (position < indexedThrough) {
++      const rows = await reader.listRevisions(position, Math.min(MAX_DISCOVERY_PAGE, indexedThrough - position));
++      if (!rows.length) break;
++      for (const row of rows) {
++        position = row.sequence;
++        if (!SEARCH_TYPES.has(row.recordType) || (options.recordType !== undefined && row.recordType !== options.recordType)) continue;
++        // Only another match warrants a cursor. Resume before that match.
++        if (items.length === limit) {
++          return { items, nextCursor: `seq:${items[limit - 1]!.sequence}`, freshness };
++        }
++        items.push(describe(row, current));
++      }
++    }
++    return { items, nextCursor: null, freshness };
 +  });
 +}
 +
@@ -2395,7 +2453,7 @@ index 0000000..c1e1a12
 +  });
 +}
 diff --git a/src/cli/inspect-options.ts b/src/cli/inspect-options.ts
-index 972f88e..11c9bf1 100644
+index 972f88e7a7f0fcebafcc3a1ace6ad00f8eb5c63c..4d36aa985adcb47ae0f125be382a8bda31d8299b 100644
 --- a/src/cli/inspect-options.ts
 +++ b/src/cli/inspect-options.ts
 @@ -1,4 +1,5 @@
@@ -2404,7 +2462,17 @@ index 972f88e..11c9bf1 100644
  import { SUBJECT_FIELDS, type RecordType, type RevisionId, type SubjectId } from "../persistence/contracts.js";
  
  export const INSPECT_EXIT_CODES = Object.freeze({ success: 0, usage: 4, store: 5 });
-@@ -45,11 +46,15 @@ export type InspectQuery =
+@@ -14,6 +15,9 @@ export const inspectHelp = [
+   "  --revision URN                  One revision, including older revisions",
+   "  --subject ID --history          Revision history [page]",
+   "  --type TYPE                     List records by type [page]",
++  "  --admission [--type TYPE]       Search public admission and intake disposition revisions [page]",
++  "  --archive-record ID             Show an archive record and its inbound links [page]",
++  "                                  Pass links.nextCursor to --cursor for more links",
+   "  --name NAME [--ignore-case]     All models matching name or alternativeNames [page]",
+   "                                  Exact after NFC by default, optionally case-insensitive",
+   "  (--incoming | --outgoing) (--subject ID | --revision URN)",
+@@ -45,11 +49,15 @@ export type InspectQuery =
      | { kind: "name"; name: string; ignoreCase: boolean }
      | { kind: "incoming" | "outgoing"; target: InspectTarget }
    ));
@@ -2421,7 +2489,7 @@ index 972f88e..11c9bf1 100644
  
  // Matches record-common.v1.schema.json#/$defs/revisionId. Subject IDs have no such grammar.
  function isRevisionId(value: string): value is RevisionId {
-@@ -69,10 +74,31 @@ function readOptions(args: readonly string[]) {
+@@ -69,10 +77,31 @@ function readOptions(args: readonly string[]) {
        history: { type: "boolean" }, incoming: { type: "boolean" }, outgoing: { type: "boolean" },
        type: { type: "string" }, name: { type: "string" }, "ignore-case": { type: "boolean" },
        limit: { type: "string" }, cursor: { type: "string" }, json: { type: "boolean" },
@@ -2453,7 +2521,7 @@ index 972f88e..11c9bf1 100644
  function queryFor(v: ReturnType<typeof readOptions>["values"]): InspectQuery | undefined {
    if ([v.subject, v.revision, v.type, v.name].filter(Boolean).length !== 1) return;
    if ([v.incoming, v.outgoing, v.history].filter(Boolean).length > 1) return;
-@@ -120,6 +146,9 @@ export function parseInspectOptions(args: readonly string[]): InspectOptions {
+@@ -120,6 +149,9 @@ export function parseInspectOptions(args: readonly string[]): InspectOptions {
    if (!!v.archive === !!v.postgres) return error;
    if (v.archive && (/^postgres(?:ql)?:/i.test(v.archive.trimStart()) || v.archive.includes("\0"))) return error;
    const source: InspectSource = v.archive ? { kind: "archive", directory: v.archive } : { kind: "postgres" };
@@ -2464,7 +2532,7 @@ index 972f88e..11c9bf1 100644
    return query ? { kind: "inspect", source, query, json: !!v.json } : error;
  }
 diff --git a/src/cli/inspect.ts b/src/cli/inspect.ts
-index 7bb4ae7..744a5e2 100644
+index 7bb4ae7a5f2aa3ba78abb9d300921cb254f7231a..200d35c2fd36d7c0eb74355d83675ad3b10e0058 100644
 --- a/src/cli/inspect.ts
 +++ b/src/cli/inspect.ts
 @@ -6,11 +6,13 @@ import {
@@ -2583,7 +2651,7 @@ index 7bb4ae7..744a5e2 100644
 +      `toolId: ${TOOL_ID}`, `source: ${source.kind}`, `freshness.indexedThrough: ${page.freshness.indexedThrough}`,
 +      `freshness.asOf (${timeBasis} time): ${display(page.freshness.asOf)}`,
 +    ];
-+    if (!page.items.length) lines.push("not in this store");
++    if (!page.items.length && page.nextCursor === null) lines.push("not in this store");
 +    for (const item of page.items) {
 +      lines.push("Admission revision");
 +      for (const [key, value] of Object.entries(item)) lines.push(`  ${key}: ${display(value)}`);
@@ -2629,7 +2697,7 @@ index 7bb4ae7..744a5e2 100644
    const query = discoveryQuery(options.query);
 diff --git a/src/contracts/canonical/admission.ts b/src/contracts/canonical/admission.ts
 new file mode 100644
-index 0000000..615ee78
+index 0000000000000000000000000000000000000000..615ee78a90a9fb619729e2aed4cf11d1c3771ea0
 --- /dev/null
 +++ b/src/contracts/canonical/admission.ts
 @@ -0,0 +1,93 @@
@@ -2728,10 +2796,10 @@ index 0000000..615ee78
 +}
 diff --git a/src/contracts/canonical/admission/rules.ts b/src/contracts/canonical/admission/rules.ts
 new file mode 100644
-index 0000000..0839069
+index 0000000000000000000000000000000000000000..ce2a82f1996987223ad93320278365626c263035
 --- /dev/null
 +++ b/src/contracts/canonical/admission/rules.ts
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,303 @@
 +/**
 + * Record-local rules that the JSON Schema cannot express. Each reads one
 + * structurally valid record; none looks up another record or a grant.
@@ -2751,7 +2819,7 @@ index 0000000..0839069
 +import type { ValidationIssue } from "../../index.js";
 +import type {
 +  AccessDeterminationRecord, AdmissionAssessmentRecord, AdmissionDecisionRecord, AdmissionPolicyRecord,
-+  AdmissionRecord, AdmissionReviewRecord, ArchiveRecordPin, ArtifactScope, CoreAdmission, CoreArchiveRecord,
++  AdmissionRecord, AdmissionReviewRecord, ArchiveRecordPin, ArtifactScope, CompleteIntakeScope, CoreAdmission, CoreArchiveRecord,
 +  EntriesScope, EvidenceReference, ExcludedEntry, FindingCitation, IncompleteCoverage, IntakePin, PolicyUse,
 +  Recusal, RegistryArchiveRecord, ReplacementDisposition,
 +} from "./types.js";
@@ -3020,7 +3088,12 @@ index 0000000..0839069
 +  return scopeKey(a) === scopeKey(b);
 +}
 +
-+function scopeKey(scope: ArtifactScope): string {
++/** A representation key. Ledger readers can also supply members expanded
++ * from verified manifest parts without constructing a wire record. */
++export function scopeKey(scope: Omit<CompleteIntakeScope, "description"> | {
++  kind: "entries";
++  manifests: readonly { manifestId: string; manifestRevisionId: string; entryKeys: readonly string[] }[];
++}): string {
 +  if (scope.kind === "complete-intake") {
 +    const { intake, manifest, partCount, partsDigest, entryCount } = scope;
 +    return JSON.stringify([scope.kind, intake.intakeId, intake.intakeRevisionId, manifest.manifestId,
@@ -3032,7 +3105,7 @@ index 0000000..0839069
 +}
 diff --git a/src/contracts/canonical/admission/types.ts b/src/contracts/canonical/admission/types.ts
 new file mode 100644
-index 0000000..f2296df
+index 0000000000000000000000000000000000000000..f2296df76f6fb85ae7c0c6b13cd090291eaf160a
 --- /dev/null
 +++ b/src/contracts/canonical/admission/types.ts
 @@ -0,0 +1,440 @@
@@ -3478,13 +3551,14 @@ index 0000000..f2296df
 +export type AdmissionRecordType = AdmissionRecord["recordType"];
 diff --git a/src/persistence/admission-archive.ts b/src/persistence/admission-archive.ts
 new file mode 100644
-index 0000000..d2eef96
+index 0000000000000000000000000000000000000000..ad829abca7db3d585dd1a426aa65bfd59325d9a8
 --- /dev/null
 +++ b/src/persistence/admission-archive.ts
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,230 @@
++import { accessScopes } from "../admission/current.js";
 +import {
 +  effectiveDisposition, sameArtifactScope, type AccessDeterminationRecord, type AdmissionDecisionRecord,
-+  type AdmissionPolicyRecord, type AdmissionRecord, type ArchiveCandidateRecord,
++  type AdmissionPolicyRecord, type AdmissionReassessmentRecord, type AdmissionRecord, type ArchiveCandidateRecord,
 +} from "../contracts/canonical/admission.js";
 +import {
 +  checkAdmissionLinks, isAdmissionType, type AdmissionRevision, type StoreRow,
@@ -3494,6 +3568,12 @@ index 0000000..d2eef96
 +
 +function valid(condition: unknown): asserts condition {
 +  if (!condition) throw new PersistenceError("archive-invalid", "Invalid admission history");
++}
++
++/** Compare the request with the current decision resolved from the ledger. */
++export function reassessesPrior(prior: AdmissionDecisionRecord | undefined, request: AdmissionReassessmentRecord): boolean {
++  return prior !== undefined && request.decision.decisionId === prior.decisionId
++    && request.decision.decisionRevisionId === prior.revisionId;
 +}
 +
 +export function admissionRow(row: StoreRow): row is AdmissionRevision {
@@ -3596,7 +3676,8 @@ index 0000000..d2eef96
 +  const findings = new Map<string, Set<string>>();
 +  const policies = new Map<string, AdmissionPolicyRecord[]>();
 +  const decisions = new Map<string, AdmissionDecisionRecord>();
-+  const determinations = new Map<string, AccessDeterminationRecord[]>();
++  const scopes = accessScopes();
++  const determinations = new Map<string, Map<string, AccessDeterminationRecord>>();
 +
 +  function verify(op: LedgerEntry, rows: readonly AdmissionRevision[]) {
 +    const batch = new Map<string, AdmissionRecord>();
@@ -3608,7 +3689,7 @@ index 0000000..d2eef96
 +    const decisionsHere = records.filter(r => r.recordType === "admission-decision");
 +    valid(decisionsHere.length <= 1);
 +    const decision = decisionsHere[0];
-+    const access = determinations.get(rows[0].record.collectionId) ?? [];
++    const access = determinations.get(rows[0].record.collectionId) ?? new Map<string, AccessDeterminationRecord>();
 +    for (const record of records) {
 +      checkAdmissionLinks(batch, record, history, heads);
 +      for (const [id] of JSON.stringify(record).matchAll(/urn:tessera:finding:[a-f0-9-]{36}/g)) {
@@ -3643,28 +3724,34 @@ index 0000000..d2eef96
 +          break;
 +        case "access-determination": {
 +          valid(rows.length === 1);
-+          const prior = access.findLast(a => sameArtifactScope(a.scope, record.scope));
-+          if (record.previousDetermination) valid(prior?.revisionId === record.previousDetermination.determinationRevisionId);
-+          access.push(record);
++          const key = scopes.key(record.scope);
++          valid(key);
++          const prior = access.get(key);
++          valid(prior?.revisionId === record.previousDetermination?.determinationRevisionId
++            && (!prior || sameArtifactScope(prior.scope, record.scope)));
++          access.set(key, record);
 +          determinations.set(record.collectionId, access);
 +          break;
 +        }
 +        case "admission-reassessment":
-+          valid(rows.length === 1 && decisions.get(record.candidate.candidateId)?.revisionId === record.decision.decisionRevisionId);
++          valid(rows.length === 1 && reassessesPrior(decisions.get(record.candidate.candidateId), record));
 +          break;
 +        case "admission-decision": {
-+          valid(decisions.get(record.candidate.candidateId)?.revisionId === record.prior?.decisionRevisionId);
-+          if (record.prior?.reassessment) {
-+            const request = history.get(record.prior.reassessment.reassessmentRevisionId)?.record;
-+            valid(request?.recordType === "admission-reassessment"
-+              && request.decision.decisionRevisionId === record.prior.decisionRevisionId);
++          const prior = decisions.get(record.candidate.candidateId);
++          valid(prior?.decisionId === record.prior?.decisionId && prior?.revisionId === record.prior?.decisionRevisionId);
++          const citation = record.prior?.reassessment;
++          if (citation) {
++            const request = history.get(citation.reassessmentRevisionId)?.record;
++            valid(request?.recordType === "admission-reassessment" && request.reassessmentId === citation.reassessmentId
++              && reassessesPrior(prior, request));
 +          }
 +          const candidate = heads.get(record.candidate.candidateId)?.record;
 +          const policy = history.get(record.policy.policyRevisionId)?.record;
 +          valid(candidate?.recordType === "archive-candidate" && policy?.recordType === "admission-policy");
 +          const d = effectiveDisposition(record);
++          const key = "core" in d ? scopes.key(d.core.scope) : undefined;
 +          checkDecision(record, candidate, policy, history, findings,
-+            "core" in d ? access.findLast(a => sameArtifactScope(a.scope, d.core.scope)) : undefined, revisions, receipts);
++            key ? access.get(key) : undefined, revisions, receipts);
 +          decisions.set(candidate.candidateId, record);
 +          break;
 +        }
@@ -3692,6 +3779,7 @@ index 0000000..d2eef96
 +        published.add(row.revisionId);
 +        findings.set(id, published);
 +      }
++      scopes.observe(row, history);
 +      history.set(row.revisionId, row);
 +      heads.set(row.subjectId, row);
 +    }
@@ -3699,10 +3787,10 @@ index 0000000..d2eef96
 +}
 diff --git a/src/persistence/admission-curation.ts b/src/persistence/admission-curation.ts
 new file mode 100644
-index 0000000..caf9964
+index 0000000000000000000000000000000000000000..d398acbcd1af1d0bbffafba4ae2717ce199b5aca
 --- /dev/null
 +++ b/src/persistence/admission-curation.ts
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,272 @@
 +/** Collection-scoped operations that never append a decision or archive record. */
 +import { types } from "node:util";
 +import { readAdmissionCurrent, type AdmissionCurrent } from "../admission/current.js";
@@ -3714,8 +3802,11 @@ index 0000000..caf9964
 +  type AdmissionReviewRecord, type ArchiveCandidateRecord, type Recusal,
 +} from "../contracts/canonical/admission.js";
 +import { runAdmission } from "./admission-ledger.js";
++import { publicProse } from "./admission-private.js";
 +import { admissionReader } from "./admission-store.js";
 +import { PersistenceError, type OperationResult, type OperationsOptions, type RevisionId, type StoreTransaction } from "./contracts.js";
++import { discover } from "./discovery.js";
++import { claimIntake } from "./intake-state.js";
 +import { canonicalDigest } from "./jcs.js";
 +
 +type CurationRecord = AdmissionPolicyRecord | ArchiveCandidateRecord | AdmissionAssessmentRecord
@@ -3747,9 +3838,64 @@ index 0000000..caf9964
 +  }
 +}
 +
++/** The operation of the intake that published a manifest revision, or undefined. */
++async function publishingIntake(tx: StoreTransaction, manifestRevisionId: RevisionId) {
++  let cursor: string | null = null;
++  do {
++    const page = await discover(tx, { kind: "inbound", targetKind: "revision", id: manifestRevisionId,
++      ...(cursor === null ? {} : { cursor }) });
++    for (const link of page.items) {
++      if (!("field" in link) || !/^\/(?:partRevisionIds\/\d+|manifest\/manifestRevisionId)$/.test(link.field)) continue;
++      const row = await tx.revision(link.revisionId);
++      if (row?.record.recordType === "intake-disposition") return row;
++    }
++    cursor = page.nextCursor;
++  } while (cursor !== null);
++  return undefined;
++}
++
++/**
++ * Operations of every intake the records name: directly, through a candidate or
++ * one of its revisions, or through a manifest. Null when they name none, as a
++ * policy does, since nothing then narrows which sealed content they could repeat.
++ */
++async function intakeOperations(tx: StoreTransaction, records: readonly AdmissionRecord[]): Promise<string[] | null> {
++  const operations = new Set<string>();
++  const covered = new Set<string>();
++  const manifests: RevisionId[] = [];
++  const reader = admissionReader(tx);
++  type Row = NonNullable<Awaited<ReturnType<typeof reader.revision>>>;
++  const cover = ({ record, operationRef }: Pick<Row, "record" | "operationRef">) => {
++    if (record.recordType !== "intake-disposition") return;
++    operations.add(operationRef);
++    covered.add(record.manifest.manifestRevisionId);
++    if (record.schemaVersion === "2") for (const part of record.partRevisionIds) covered.add(part);
++  };
++  const queue = new Set(JSON.stringify(records).match(/urn:tessera:revision:[a-f0-9-]{36}/g));
++  // A Set also visits what is added while iterating, and each revision once.
++  for (const id of queue) {
++    if (covered.has(id)) continue;
++    const row = await reader.revision(id as RevisionId);
++    if (row?.record.recordType === "archive-candidate") {
++      const { intake, previousRevisionId } = row.record;
++      if (intake) queue.add(intake.intakeRevisionId);
++      if (previousRevisionId) queue.add(previousRevisionId);
++    } else if (row?.record.recordType === "package-manifest") {
++      manifests.push(row.record.revisionId);
++    } else if (row) cover(row);
++  }
++  for (const id of manifests) {
++    if (covered.has(id)) continue;
++    const row = await publishingIntake(tx, id);
++    if (row) cover(row);
++  }
++  return operations.size ? [...operations] : null;
++}
++
 +// Structured citations are also checked by the append port. Check embedded
 +// identifiers in public prose without retrieving or enumerating sealed data.
-+// Authors remain responsible for disclosure review of free text.
++// The store then compares the prose with the held Findings of the same intake.
++// It answers only by refusing. Authors remain responsible for a paraphrase.
 +export async function checkPublicAdmissionReferences(tx: StoreTransaction, records: readonly AdmissionRecord[],
 +  operationRef: string): Promise<void> {
 +  const local = new Set(records.map(r => r.revisionId));
@@ -3765,6 +3911,8 @@ index 0000000..caf9964
 +    for (const id of findings) valid(heads.get(id)?.recordType === "finding");
 +  }
 +  if (revisions.size) valid((await tx.existingRevisions([...revisions])).size === revisions.size);
++  await claimIntake.admission.checkTextAvailable(tx, [operationRef, ...publicProse(records)],
++    await intakeOperations(tx, records));
 +}
 +
 +async function checkDetermination(tx: StoreTransaction, state: AdmissionCurrent, record: AccessDeterminationRecord) {
@@ -3917,10 +4065,10 @@ index 0000000..caf9964
 +}
 diff --git a/src/persistence/admission-decisions.ts b/src/persistence/admission-decisions.ts
 new file mode 100644
-index 0000000..e58cc72
+index 0000000000000000000000000000000000000000..07bf131e86d6475e89985ec73cee2a1c43e621fb
 --- /dev/null
 +++ b/src/persistence/admission-decisions.ts
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,177 @@
 +/** Internal decision checks for admission-operations. Not re-exported by index.ts. */
 +import type { AdmissionCurrent } from "../admission/current.js";
 +import { checkAdmissionDecision } from "../admission/gates.js";
@@ -3929,6 +4077,7 @@ index 0000000..e58cc72
 +  type AdmissionDecisionRecord, type AdmissionPolicyRecord, type AdmissionRecord, type ArchiveCandidateRecord,
 +  type IncompleteCoverage, parseAdmissionRecord,
 +} from "../contracts/canonical/admission.js";
++import { reassessesPrior } from "./admission-archive.js";
 +import {
 +  checkPrivateAdmissionReplay, inspectPrivateAdmissionCoverage, recordPrivateAdmissionEvidence,
 +  type AdmissionManifestPin, type PrivateFindingGateFacts,
@@ -3956,6 +4105,21 @@ index 0000000..e58cc72
 +  return intake.manifests.map(part => ({ manifestId: part.manifestId, manifestRevisionId: part.manifestRevisionId }));
 +}
 +
++/** Call after checking that the prior is current. A request opened for an earlier decision is stale. */
++async function checkReassessment(tx: StoreTransaction, { collectionId, candidate, prior }: AdmissionDecisionRecord,
++  current: AdmissionDecisionRecord | undefined) {
++  if (!prior?.reassessment) return;
++  const request = (await admissionReader(tx).revision(prior.reassessment.reassessmentRevisionId))?.record;
++  if (request?.recordType !== "admission-reassessment" || request.collectionId !== collectionId
++    || request.reassessmentId !== prior.reassessment.reassessmentId
++    || request.candidate.candidateId !== candidate.candidateId) {
++    throw new PersistenceError("invalid-record", "Cited reassessment does not match this decision");
++  }
++  if (!reassessesPrior(current, request)) {
++    throw new PersistenceError("stale-revision", "Cited reassessment does not concern the current prior decision");
++  }
++}
++
 +/** Read and verify every fact a decision depends on, inside the writer transaction. */
 +export async function verifyDecisionFacts(
 +  tx: StoreTransaction,
@@ -3967,6 +4131,7 @@ index 0000000..e58cc72
 +  const policy = state.requirePolicy(collectionId, decision.policy);
 +  const candidate = state.requireCandidate(collectionId, decision.candidate);
 +  const prior = state.checkPriorDecision(collectionId, candidate.candidateId, decision.prior);
++  await checkReassessment(tx, decision, prior);
 +  let intake: AdmissionIntake | undefined;
 +  let privateFacts: PrivateFindingGateFacts | undefined;
 +  if (candidate.intake) {
@@ -4083,19 +4248,20 @@ index 0000000..e58cc72
 +}
 diff --git a/src/persistence/admission-ledger.ts b/src/persistence/admission-ledger.ts
 new file mode 100644
-index 0000000..83a7fb6
+index 0000000000000000000000000000000000000000..ad9678d1941a4a625d09a3a337d7def78cc07b22
 --- /dev/null
 +++ b/src/persistence/admission-ledger.ts
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,232 @@
 +/** Internal writer for authorized admission services. */
 +import type { AdmissionRecord } from "../contracts/canonical/admission.js";
++import { admissionRow } from "./admission-archive.js";
 +import {
-+  admissionPreviousRevisionOf, admissionSubjectIdOf, appendAdmissionRecords, type AdmissionRevision,
++  admissionPreviousRevisionOf, admissionReader, admissionSubjectIdOf, appendAdmissionRecords, type AdmissionRevision,
 +} from "./admission-store.js";
 +import {
 +  ADMISSION_ACTIONS, COLLECTION_ID_PATTERN, HISTORY_EVENT_TYPE, OPERATION_REF_PATTERN, PersistenceError,
 +  type AdmissionAction, type Authorizer, type CollectionId, type OperationReceipt, type OperationResult,
-+  type OperationsOptions, type RevisionRef, type Store, type StoreReader, type StoreTransaction,
++  type OperationsOptions, type Store, type StoreReader, type StoreTransaction,
 +} from "./contracts.js";
 +import { claimIntake, intakeClaim, settleIntake } from "./intake-state.js";
 +import { canonicalDigest, canonicalize } from "./jcs.js";
@@ -4152,6 +4318,43 @@ index 0000000..83a7fb6
 +  return new PersistenceError("incomplete", "Stored admission operation has incomplete effects");
 +}
 +
++// Archives preserve the verified public operation, but never its private claim.
++// The first revision is the caller's record. Any archive records that follow
++// are derived effects already covered by verifyStoredOperation.
++async function verifyPublicReplay(
++  reader: StoreReader, current: AdmissionContext<unknown>, receipt: OperationReceipt,
++): Promise<void> {
++  const { operationRef, capabilityId, collectionId, request } = current;
++  if (receipt.capabilityId !== capabilityId || receipt.operationRef !== operationRef) throw reused();
++  const first = receipt.revisions[0];
++  const row = await admissionReader(reader).revision(first.revisionId);
++  if (!row || row.operationRef !== operationRef || row.sequence !== receipt.events.first) throw incomplete();
++  if (!admissionRow(row) || row.record.collectionId !== collectionId) throw reused();
++  const { record } = row;
++  if (record.recordType === "core-archive-record" || record.recordType === "registry-archive-record") throw reused();
++
++  const decision = record.recordType === "admission-decision";
++  const kind = decision ? (record.disposition.outcome === "withdrawn" ? "withdraw" : "decide") : record.recordType;
++  for (const effect of receipt.revisions.slice(1)) {
++    const type: string = effect.recordType;
++    if (!decision || (type !== "core-archive-record" && type !== "registry-archive-record")) throw reused();
++  }
++  const action = decision ? record.authority.action
++    : record.recordType === "access-determination" ? "access.determine"
++    : record.recordType === "archive-candidate" ? "admission.submit"
++    : record.recordType === "admission-reassessment" ? record.requestedBy.action : "admission.decide";
++  if (action !== current.action) throw reused();
++
++  // Compare the entire service envelope, including the method and any extra
++  // fields. Only a decision may supply private coverage. Check public changes
++  // first so an altered record still conflicts even with private input.
++  const data = (request as { request?: { privateIncompleteCoverage?: unknown } } | null)?.request;
++  const coverage = decision ? data?.privateIncompleteCoverage : undefined;
++  const expected = { operationRef, record, ...(coverage === undefined ? {} : { privateIncompleteCoverage: coverage }) };
++  if (canonicalize(request) !== canonicalize({ kind, request: expected })) throw reused();
++  if (coverage !== undefined && (!Array.isArray(coverage) || coverage.length !== 0)) throw incomplete();
++}
++
 +/**
 + * Run one admission operation. The service supplies trusted validation callbacks
 + * and binds all caller-controlled inputs that can affect their result in request.
@@ -4204,11 +4407,15 @@ index 0000000..83a7fb6
 +      if (!entry) return null;
 +      if (entry.actorId !== actorId) throw reused();
 +      const claim = await intakeClaim(reader, operationRef);
-+      if (claim?.requestDigest !== requestDigestPrivate) throw reused();
++      if (claim && claim.requestDigest !== requestDigestPrivate) throw reused();
 +      const receipt = await verifyStoredOperation(reader, entry);
-+      if (claim.settledAt === null || claim.receiptDigest !== canonicalDigest(receipt)) throw incomplete();
 +      freezeJson(receipt);
-+      await verifyReplay?.(reader, current, receipt);
++      if (claim) {
++        if (claim.settledAt === null || claim.receiptDigest !== canonicalDigest(receipt)) throw incomplete();
++        await verifyReplay?.(reader, current, receipt);
++      } else {
++        await verifyPublicReplay(reader, current, receipt);
++      }
 +      return { status: "succeeded", operationRef, replayed: true, receipt };
 +    }
 +
@@ -4247,7 +4454,7 @@ index 0000000..83a7fb6
 +        // The generic write port stays closed to admission records. The ledger
 +        // uses the same wire fields, with the admission type supplied by the row.
 +        const revisions = rows.map(({ recordType, subjectId, revisionId, previousRevisionId }) =>
-+          ({ recordType, subjectId, revisionId, previousRevisionId })) as unknown as readonly RevisionRef[];
++          ({ recordType, subjectId, revisionId, previousRevisionId }));
 +        const events = { first: counts.events + 1, last: counts.events + rows.length };
 +        const receipt: OperationReceipt = {
 +          operationRef, type, actorId, capabilityId, committedAt: current.at,
@@ -4279,10 +4486,10 @@ index 0000000..83a7fb6
 +}
 diff --git a/src/persistence/admission-operations.ts b/src/persistence/admission-operations.ts
 new file mode 100644
-index 0000000..6675849
+index 0000000000000000000000000000000000000000..a58d721510ed434033ca764dd144035e39b1cbfb
 --- /dev/null
 +++ b/src/persistence/admission-operations.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,136 @@
 +/** Admission decision operations: decide and withdraw. Each runs in one runAdmission transaction. */
 +import { types } from "node:util";
 +import { readAdmissionCurrent } from "../admission/current.js";
@@ -4292,6 +4499,7 @@ index 0000000..6675849
 +import { appendDecisionEvidence, archiveEffectsOf, checkDecisionReplay, verifyDecisionFacts } from "./admission-decisions.js";
 +import { checkPublicAdmissionReferences, checkReplacementAuthority } from "./admission-curation.js";
 +import { runAdmission } from "./admission-ledger.js";
++import { admissionReader } from "./admission-store.js";
 +import {
 +  PersistenceError, type OperationResult, type OperationsOptions, type StoreReader, type StoreTransaction,
 +} from "./contracts.js";
@@ -4323,6 +4531,25 @@ index 0000000..6675849
 +
 +function authorized(condition: unknown): asserts condition {
 +  if (!condition) throw new PersistenceError("denied", "Admission authority required");
++}
++
++async function checkDecisionAssignments(
++  tx: StoreTransaction, decision: AdmissionDecisionRecord, actorId: string,
++): Promise<void> {
++  checkReplacementAuthority(decision.recusals, actorId);
++  const reader = admissionReader(tx);
++  // A decision cannot silently drop or override an assignment in a cited review.
++  for (const pin of decision.reviews) {
++    const review = (await reader.revision(pin.reviewRevisionId))?.record;
++    valid(review?.recordType === "admission-review" && review.reviewId === pin.reviewId
++      && review.collectionId === decision.collectionId
++      && review.candidate.candidateId === decision.candidate.candidateId
++      && review.candidate.candidateRevisionId === decision.candidate.candidateRevisionId
++      && review.policy.policyId === decision.policy.policyId
++      && review.policy.policyRevisionId === decision.policy.policyRevisionId
++      && review.policy.policyVersion === decision.policy.policyVersion);
++    checkReplacementAuthority(review.recusals, actorId);
++  }
 +}
 +
 +// Only read routing fields before the ledger bounds and snapshots the request.
@@ -4368,7 +4595,7 @@ index 0000000..6675849
 +            const by = decision.authority;
 +            authorized(by.actorId === context.actorId && by.capabilityId === context.capabilityId
 +              && by.action === "admission.decide");
-+            checkReplacementAuthority(decision.recusals, context.actorId);
++            await checkDecisionAssignments(tx, decision, context.actorId);
 +          } else {
 +            const by = decision.authority;
 +            authorized(by.actorId === context.actorId && by.capabilityId === context.capabilityId
@@ -4401,10 +4628,10 @@ index 0000000..6675849
 +}
 diff --git a/src/persistence/admission-private.ts b/src/persistence/admission-private.ts
 new file mode 100644
-index 0000000..55b7967
+index 0000000000000000000000000000000000000000..7c5341e2cd60a6b7c9bfff990ebed9b8a052959b
 --- /dev/null
 +++ b/src/persistence/admission-private.ts
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,362 @@
 +/**
 + * Private bridge between admission decisions and the Findings of an intake.
 + *
@@ -4418,12 +4645,138 @@ index 0000000..55b7967
 + * this module is not re-exported by index.ts. Never put a result in a record, receipt,
 + * error or log: identities and their number are as private as the content.
 + */
-+import type { AdmissionFindingContext } from "../admission/intake.js";
++import { admissionFinding, type AdmissionFindingContext } from "../admission/intake.js";
 +import { effectiveDisposition, type AdmissionPolicyRecord, type IncompleteCoverage } from "../contracts/canonical/admission.js";
++import { validateFindingRecord } from "../contracts/canonical/index.js";
 +import { admissionReader } from "./admission-store.js";
 +import { PersistenceError, type JsonValue, type RevisionId, type StoreTransaction } from "./contracts.js";
 +import { canonicalDigest, canonicalize } from "./jcs.js";
 +import { claimIntake, intakeClaim, type WithheldCoverage, type WithheldFinding } from "./intake-state.js";
++
++export function citeSealedFinding(payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>): WithheldCoverage {
++  try {
++    const checked = validateFindingRecord(payload);
++    if (checked.valid) {
++      const record = checked.value;
++      const context = parts?.get(record.manifest.manifestRevisionId);
++      if (!parts || context) {
++        const { entryKey, incomplete, kind } = admissionFinding(record, context);
++        return Object.freeze({
++          findingId: record.findingId, findingRevisionId: record.revisionId, ...record.manifest,
++          concern: kind === "observation" ? "security" : kind, incomplete, entryKey,
++        });
++      }
++    }
++  } catch {
++    // Never propagate parser diagnostics containing sealed input.
++  }
++  throw new PersistenceError("integrity", "stored intake state is not readable");
++}
++
++// Closed values and identities. The schema, grants or append port fix them, so
++// they carry no prose. A sealed detail such as "core" must not match an enum.
++const CLOSED = new Set(["schemaVersion", "recordType", "kind", "action", "withheld", "concern", "classification",
++  "trigger", "appliesTo", "furtherApproval", "coverage", "state", "outcome", "considered", "reconsideration",
++  "archiveClasses", "proposedClasses", "archiveClass", "result", "recommends", "grounds", "notDetermined", "relation",
++  "effectOnPriorDecision", "doesNotImply", "entryKey", "entryKeys", "partsDigest"]);
++const IDENTITY = /^(?:urn:tessera:[a-z-]+:[a-f0-9-]{36}|\d{4}-\d\d-\d\dT[\d:.]+Z)$/i;
++
++/** Every string an author can word freely in a record. */
++export function publicProse(value: unknown): string[] {
++  const texts: string[] = [];
++  const open: { readonly value: unknown; readonly key?: string }[] = [{ value }];
++  for (let next = open.pop(); next; next = open.pop()) {
++    const { value: item, key } = next;
++    if (typeof item === "string") {
++      if (!(key !== undefined && CLOSED.has(key)) && !IDENTITY.test(item)) texts.push(item);
++    } else if (Array.isArray(item)) {
++      for (const child of item) open.push({ value: child, key });
++    } else if (item !== null && typeof item === "object") {
++      for (const [name, child] of Object.entries(item)) open.push({ value: child, key: name });
++    }
++  }
++  return texts;
++}
++
++// Compare words, so case, spacing, punctuation, JSON quoting, compatibility
++// forms and invisible characters do not hide a copy.
++const wordsOf = (text: string): string[] =>
++  text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
++/** A shorter text must match on word boundaries: "os" is not a copy inside "those". */
++const DISTINCT = 12;
++/** An excerpt of this many consecutive words is a copy even when the whole detail is not repeated. */
++const RUN = 6;
++
++function* runs(words: readonly string[]): Generator<string> {
++  for (let i = 0; i + RUN <= words.length; i++) yield words.slice(i, i + RUN).join(" ");
++}
++
++/** The texts of a scanner detail that are private in themselves. */
++function detailTexts(detail: string): string[] {
++  const texts = [detail, JSON.stringify(detail)];
++  try {
++    const parsed: unknown = JSON.parse(detail);
++    if (parsed !== null && typeof parsed === "object") {
++      const { module, name, detail: nested } = parsed as Record<string, unknown>;
++      // A pickle import is read as "module.name", never as its JSON.
++      if (typeof module === "string" && typeof name === "string") texts.push(`${module}.${name}`);
++      // Each level was quoted as a JSON string, so nesting is bounded by its length.
++      if (typeof nested === "string") texts.push(...detailTexts(nested));
++    }
++  } catch {
++    // Not JSON. The text itself is already listed.
++  }
++  return texts;
++}
++
++const REPORTED = "Scanner reported ";
++/** Fixed sentences of the projection. The same words appear in public Findings. */
++const FIXED = /^(?:Scanner reported incomplete coverage of this file\.|Persistence limits exceeded\. File observations omitted\.|Inspection rejected with code [a-z0-9/-]+\.(?: Scanner findings omitted\.)?|No completed file measurements were reported\.)$/;
++
++function sealedTexts(payload: JsonValue): string[] {
++  const checked = validateFindingRecord(payload);
++  // Older seals may hold any JSON. Protect all their wording.
++  if (!checked.valid) return publicProse(payload);
++  const { result } = checked.value.finding;
++  if (result.kind !== "assessment" || FIXED.test(result.conclusion)) return [];
++  if (result.conclusion.startsWith(REPORTED)) {
++    try {
++      const fact: unknown = JSON.parse(result.conclusion.slice(REPORTED.length));
++      const detail = (fact as { detail?: unknown } | null)?.detail;
++      if (typeof detail === "string") return detailTexts(detail);
++    } catch {
++      // Not the projection's envelope. Compare the whole conclusion.
++    }
++  }
++  return [result.conclusion];
++}
++
++/**
++ * Bound by each store as the only reader of sealed payloads for this check. The
++ * result says only whether the public texts repeat one: its whole text, an excerpt
++ * of six consecutive words, or a distinctive value such as a token or digest.
++ */
++export function repeatsSealedText(publicText: readonly string[]): (payload: JsonValue) => boolean {
++  const texts = publicText.map(wordsOf);
++  // U+0000 is never part of a word, so nothing matches across two texts.
++  const spaced = texts.map(words => ` ${words.join(" ")} `).join("\0");
++  const compact = texts.map(words => words.join("")).join("\0");
++  const excerpts = new Set<string>();
++  for (const words of texts) for (const run of runs(words)) excerpts.add(run);
++  const contains = (words: readonly string[]): boolean => {
++    const joined = words.join("");
++    return joined.length >= DISTINCT ? compact.includes(joined) : joined !== "" && spaced.includes(` ${words.join(" ")} `);
++  };
++  return payload => sealedTexts(payload).some(text => {
++    const words = wordsOf(text);
++    if (contains(words)) return true;
++    for (const run of runs(words)) if (excerpts.has(run)) return true;
++    return text.split(/[\s"'`,;:=(){}[\]<>\\]+/).some(value => {
++      const parts = wordsOf(value);
++      return parts.join("").length >= DISTINCT && /\p{N}/u.test(value) && contains(parts);
++    });
++  });
++}
 +
 +export interface AdmissionManifestPin {
 +  readonly manifestId: string;
@@ -4643,10 +4996,10 @@ index 0000000..55b7967
 +}
 diff --git a/src/persistence/admission-store.ts b/src/persistence/admission-store.ts
 new file mode 100644
-index 0000000..f9e2408
+index 0000000000000000000000000000000000000000..9e7c3098be66c36835c3afc51b48c92a97243665
 --- /dev/null
 +++ b/src/persistence/admission-store.ts
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,212 @@
 +/** Internal persistence port. Call only inside the operation's authorized
 + * transaction, after intake verification and gates. The caller appends the
 + * operation receipt and events on that same transaction. */
@@ -4660,6 +5013,7 @@ index 0000000..f9e2408
 +  type StoredRevision, type StoreReader, type StoreTransaction,
 +} from "./contracts.js";
 +import { canonicalDigest, canonicalize } from "./jcs.js";
++import { claimIntake } from "./intake-state.js";
 +import { admissionReferences } from "./references.js";
 +
 +export const STORE_SUBJECT_FIELDS = Object.freeze({ ...SUBJECT_FIELDS, ...ADMISSION_SUBJECT_FIELDS });
@@ -4828,6 +5182,9 @@ index 0000000..f9e2408
 +    subjects.add(id);
 +  }
 +  const reader = admissionReader(tx);
++  // Held Findings do not appear in existingRevisions. Guard every proposed
++  // revision, including derived archives, while the store's writer lock is held.
++  await claimIntake.admission.checkRevisionsAvailable(tx, [...batch.keys()]);
 +  if ((await tx.existingRevisions([...batch.values()].map(r => r.revisionId))).size) {
 +    throw new PersistenceError("revision-exists", "Admission revision already exists");
 +  }
@@ -4856,7 +5213,7 @@ index 0000000..f9e2408
 +  return rows;
 +}
 diff --git a/src/persistence/authz.ts b/src/persistence/authz.ts
-index 46b2546..507b47c 100644
+index 46b2546262424b5f1ab05a1b78fb47c40a622543..507b47cd2966098e977d7c8e6f557d4936dd2776 100644
 --- a/src/persistence/authz.ts
 +++ b/src/persistence/authz.ts
 @@ -1,11 +1,16 @@
@@ -5033,7 +5390,7 @@ index 46b2546..507b47c 100644
        if (!instant(at)) return deny("malformed");
        if (grant.notBefore && at < grant.notBefore) return deny("not-yet-valid");
 diff --git a/src/persistence/contracts.ts b/src/persistence/contracts.ts
-index f9ac118..6b94ced 100644
+index f9ac11842f1654bf65b57b49f2456221258ca91d..bfead1e6e8676eb79010bf80458df346323f1d12 100644
 --- a/src/persistence/contracts.ts
 +++ b/src/persistence/contracts.ts
 @@ -9,6 +9,7 @@
@@ -5149,7 +5506,34 @@ index f9ac118..6b94ced 100644
  ] as const);
  export type DenyReason = typeof DENY_REASONS[number];
  
-@@ -365,6 +420,12 @@ export interface StoredRevision {
+@@ -309,8 +364,9 @@ export interface WriteOptions {
+   readonly signal?: AbortSignal;
+ }
+ 
+-export interface RevisionRef {
+-  readonly recordType: RecordType;
++/** Generic writes validate canonical records. Public receipts cover both families. */
++export interface RevisionRef<T extends RecordType | AdmissionRecordType = RecordType> {
++  readonly recordType: T;
+   readonly subjectId: SubjectId;
+   readonly revisionId: RevisionId;
+   readonly previousRevisionId: RevisionId | null;
+@@ -326,11 +382,13 @@ export interface OperationReceipt {
+   readonly requestDigest: Sha256Hex;
+   readonly committedAt: string;
+   /** In request order. */
+-  readonly revisions: readonly RevisionRef[];
++  readonly revisions: readonly LedgerRevisionRef[];
+   /** Inclusive sequence range of the history events this operation appended. */
+   readonly events: { readonly first: number; readonly last: number };
+ }
+ 
++export type LedgerRevisionRef = RevisionRef<RecordType | AdmissionRecordType>;
++
+ export type OperationResult =
+   | { readonly status: "succeeded"; readonly operationRef: OperationRef; readonly replayed: boolean; readonly receipt: OperationReceipt }
+   | {
+@@ -365,6 +423,12 @@ export interface StoredRevision {
    readonly record: CanonicalRecord;
  }
  
@@ -5162,7 +5546,16 @@ index f9ac118..6b94ced 100644
  /** The current revision of a subject: the subject's revision with the highest sequence. */
  export interface Head {
    readonly recordType: RecordType;
-@@ -435,7 +496,7 @@ export type NameMatch = "exact" | "insensitive";
+@@ -397,7 +461,7 @@ export interface HistoryEvent {
+   readonly actorId: ActorId;
+   readonly capabilityId: CapabilityId;
+   readonly type: HistoryEventType;
+-  readonly target: RevisionRef;
++  readonly target: LedgerRevisionRef;
+   /** The operation's committedAt. */
+   readonly at: string;
+   /** Only state changes are recorded, so this is always "succeeded" in v1. */
+@@ -435,7 +499,7 @@ export type NameMatch = "exact" | "insensitive";
  export type DiscoveryQuery =
    | { readonly kind: "head" | "revision"; readonly id: string }
    | ({ readonly kind: "history"; readonly id: SubjectId } & DiscoveryPageOptions)
@@ -5171,7 +5564,7 @@ index f9ac118..6b94ced 100644
    | ({ readonly kind: "name"; readonly name: string; readonly match?: NameMatch } & DiscoveryPageOptions)
    | ({
      readonly kind: "inbound" | "outbound";
-@@ -462,7 +523,7 @@ export interface DiscoveryPage<T> {
+@@ -462,7 +526,7 @@ export interface DiscoveryPage<T> {
  }
  
  /** Point lookups also return a page, with zero or one item and no continuation. */
@@ -5180,7 +5573,20 @@ index f9ac118..6b94ced 100644
  
  export interface MemoryStoreOptions {
    /** For an archive snapshot, label the initial load with its last operation's committedAt. */
-@@ -635,8 +696,12 @@ export interface LimitsApi {
+@@ -495,6 +559,12 @@ export interface StoreReader {
+  */
+ export interface StoreTransaction extends StoreReader {
+   /** Appends rows in order and moves each subject's head to its row. Reads in this transaction see them. */
++  // The generic writer spreads receipt references onto canonical records.
++  // Allow unresolved ledger metadata only alongside a canonical payload.
++  appendRevisions<T extends LedgerRevisionRef["recordType"]>(
++    rows: readonly (Omit<StoredRevision, "recordType"> & RevisionRef<T>)[]
++      & (LedgerRevisionRef["recordType"] extends T ? unknown : never),
++  ): Promise<void>;
+   appendRevisions(rows: readonly StoredRevision[]): Promise<void>;
+   appendOperation(entry: LedgerEntry): Promise<void>;
+   appendEvents(events: readonly HistoryEvent[]): Promise<void>;
+@@ -635,8 +705,12 @@ export interface LimitsApi {
  
  /** authz.ts */
  export interface AuthzApi {
@@ -5196,7 +5602,7 @@ index f9ac118..6b94ced 100644
  
  /** memory-store.ts */
 diff --git a/src/persistence/discovery-memory.ts b/src/persistence/discovery-memory.ts
-index 222530e..64572a2 100644
+index 222530e4dc4c58dad3dde60dae4ffff28015b91d..64572a229a1dee5f6fe7e9a6fdcb12d14bd860d9 100644
 --- a/src/persistence/discovery-memory.ts
 +++ b/src/persistence/discovery-memory.ts
 @@ -1,6 +1,6 @@
@@ -5253,14 +5659,14 @@ index 222530e..64572a2 100644
    }
    function links(rows: readonly DiscoveryLink[] = []) {
 diff --git a/src/persistence/discovery.ts b/src/persistence/discovery.ts
-index 38b958f..a31cb2a 100644
+index 38b958fb7722b8c0c8e837da1f72281ef9476ea1..0cf2b43c4d3714d479f351f791ac2720af865a0c 100644
 --- a/src/persistence/discovery.ts
 +++ b/src/persistence/discovery.ts
 @@ -1,10 +1,11 @@
  /** Shared query validation, key projection and exclusive keyset pagination. */
  import { readParts } from "./manifest-parts.js";
  import { isProxy } from "node:util/types";
-+import { STORE_SUBJECT_FIELDS, type StoreRow } from "./admission-store.js";
++import { isAdmissionType, STORE_SUBJECT_FIELDS, type StoreRow } from "./admission-store.js";
  import {
 -  DEFAULT_DISCOVERY_PAGE, MAX_DISCOVERY_PAGE, PersistenceError, SUBJECT_FIELDS,
 +  DEFAULT_DISCOVERY_PAGE, MAX_DISCOVERY_PAGE, PersistenceError,
@@ -5309,19 +5715,26 @@ index 38b958f..a31cb2a 100644
    if (!reader.discover) throw new PersistenceError("unavailable", "Discovery is unavailable on this store");
    const result = await reader.discover(query);
    const items = [];
-@@ -173,3 +175,10 @@ export async function discover(reader: StoreReader, query: DiscoveryQuery): Prom
+@@ -173,3 +175,17 @@ export async function discover(reader: StoreReader, query: DiscoveryQuery): Prom
    }
    return { ...result, items } as DiscoveryResult;
  }
 +
-+/** Compatibility entry point for callers that inspect only canonical rows. */
-+export async function discover(reader: StoreReader, query: DiscoveryQuery):
-+  Promise<DiscoveryPage<StoredRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>> {
-+  return discoverStore(reader, query) as Promise<DiscoveryPage<StoredRevision & {
-+    readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>>;
++/** Internal intake lookup. Public callers use discoverStore, which also
++ * supports admission revisions. */
++type IntakeQuery = DiscoveryQuery & { readonly kind: "revision" | "inbound" };
++export function discover(reader: StoreReader, query: IntakeQuery):
++  Promise<DiscoveryPage<StoredRevision & { readonly manifestParts?: readonly StoredRevision[] }> | DiscoveryPage<DiscoveryLink>>;
++export async function discover(reader: StoreReader, query: DiscoveryQuery): Promise<DiscoveryResult> {
++  const page = await discoverStore(reader, query);
++  if ((query.kind === "revision" || query.kind === "inbound")
++    && page.items.some(item => "record" in item && isAdmissionType(item.recordType))) {
++    throw new PersistenceError("incomplete", "Expected a canonical intake revision");
++  }
++  return page;
 +}
 diff --git a/src/persistence/export.ts b/src/persistence/export.ts
-index 1f32cbf..5cad2e5 100644
+index 1f32cbf97e3280cf29df7beb60bd6c4074241322..5cad2e5dcbfc078f9eabc0244bfb23274f94e271 100644
 --- a/src/persistence/export.ts
 +++ b/src/persistence/export.ts
 @@ -1,3 +1,6 @@
@@ -5470,21 +5883,31 @@ index 1f32cbf..5cad2e5 100644
        } catch (error) {
          return failure(error);
 diff --git a/src/persistence/index.ts b/src/persistence/index.ts
-index 3b80cd1..b05fa26 100644
+index 3b80cd1ff8216d347ea2292e6cb8893c83de0e7b..7e03c02e0e27df6c60908540e57b35c91f4fadb1 100644
 --- a/src/persistence/index.ts
 +++ b/src/persistence/index.ts
-@@ -28,3 +28,6 @@ export const {
+@@ -1,5 +1,7 @@
+ /** Public persistence API. The host owns the store and issues capability handles. */
+ export * from "./contracts.js";
++export type { LedgerRevisionRef as RevisionRef } from "./contracts.js";
++export type { AdmissionRecord, AdmissionRecordType } from "../contracts/canonical/admission.js";
+ export { createPgSqlClient, type PgSqlClientOptions } from "./pg-client.js";
+ export type { PersistenceLimits } from "./limits.js";
+ 
+@@ -27,4 +29,7 @@ export const { createOperations, requestDigest } = operations satisfies Operatio
+ export const {
    createArchiveService, readArchive, readArchiveDir, writeArchiveDir,
  } = archive satisfies ArchiveApi;
- export { discover, prepareDiscovery } from "./discovery.js";
+-export { discover, prepareDiscovery } from "./discovery.js";
++export { discoverStore as discover, prepareDiscovery } from "./discovery.js";
 +
 +/** Admission decision operations: decide and withdraw. */
 +export { createAdmissionOperations, type AdmissionOperations, type DecisionRequest } from "./admission-operations.js";
 diff --git a/src/persistence/intake-state.ts b/src/persistence/intake-state.ts
-index 2f8266f..f037391 100644
+index 2f8266fd5053f22c7b517cec5eae41ba30689cf4..4e8349477c8301063c7ce133e44462597e76864f 100644
 --- a/src/persistence/intake-state.ts
 +++ b/src/persistence/intake-state.ts
-@@ -14,11 +14,16 @@
+@@ -14,10 +14,15 @@
   * only `sealIntakeFinding` and `consumeDueIntakeFindings`, and both need a
   * writer transaction. Errors never carry stored content.
   *
@@ -5496,13 +5919,11 @@ index 2f8266f..f037391 100644
   * not as separate exports, so the module's export surface stays as it was. See
   * the "Leases" section for the calls a facade must make and await.
   */
--import type { FindingRecord } from "../contracts/canonical/index.js";
-+import { admissionFinding, type AdmissionFindingContext } from "../admission/intake.js";
-+import { validateFindingRecord, type FindingRecord } from "../contracts/canonical/index.js";
++import type { AdmissionFindingContext } from "../admission/intake.js";
+ import type { FindingRecord } from "../contracts/canonical/index.js";
  import { ISO_INSTANT_PATTERN, OPERATION_REF_PATTERN, PersistenceError, type JsonValue } from "./contracts.js";
  import { canonicalize, sha256Hex } from "./jcs.js";
- 
-@@ -112,6 +117,10 @@ export interface IntakeRows {
+@@ -112,6 +117,12 @@ export interface IntakeRows {
    /** Ordered by pathKey. */
    listFiles(kind: IntakeFileKind, operationRef: string, limit: number): Promise<string[]>;
    clearFiles(operationRef: string): Promise<void>;
@@ -5510,10 +5931,12 @@ index 2f8266f..f037391 100644
 +  heldSeals(prefix: string): Promise<string[]>;
 +  /** Held seals by id, in any order. Only this module reads the texts, and only to derive citations. */
 +  sealTexts(sealIds: readonly string[]): Promise<{ readonly sealId: string; readonly digest: string; readonly text: string }[]>;
++  /** Whether any proposed revision is reserved by a still held payload, across all intakes. */
++  hasHeldRevision(revisionIds: readonly string[]): Promise<boolean>;
    /** The content digest of a seal, sealed or already consumed. Never its payload. */
    sealDigest(sealId: string): Promise<string | null>;
    putSeal(sealId: string, releaseMs: number, digest: string, text: string): Promise<void>;
-@@ -122,31 +131,43 @@ export interface IntakeRows {
+@@ -122,31 +133,50 @@ export interface IntakeRows {
    takeDue(nowMs: number, limit: number, sealId: string | null): Promise<string[]>;
  }
  
@@ -5532,7 +5955,14 @@ index 2f8266f..f037391 100644
 +  admission<T>(write: boolean, fn: (rows: AdmissionEvidenceRows) => Promise<T>): Promise<T>;
  }
  
++type CiteFinding = (payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>) => WithheldCoverage;
++/** Prepares public text once, then answers for each payload only whether that text repeats it. */
++type RepeatsSealed = (publicText: readonly string[]) => (payload: JsonValue) => boolean;
++
  interface Binding {
++  /** Only the store supplies the functions that receive sealed payloads. */
++  readonly citationOf: CiteFinding;
++  readonly repeats?: RepeatsSealed;
    readonly backend: IntakeBackend;
    /** Calls made on one handle at the same time run one after another. */
    tail: Promise<unknown>;
@@ -5544,9 +5974,10 @@ index 2f8266f..f037391 100644
  const bindings = new WeakMap<object, Binding>();
  
  /** Called by a store for every handle it creates. Returns the handle. */
- export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend): H {
+-export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend): H {
 -  bindings.set(handle, { backend, tail: Promise.resolve() });
-+  bindings.set(handle, { backend, tail: Promise.resolve(), required: new Set() });
++export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend, citationOf: CiteFinding, repeats?: RepeatsSealed): H {
++  bindings.set(handle, { backend, citationOf, repeats, tail: Promise.resolve(), required: new Set() });
    return handle;
  }
  
@@ -5554,12 +5985,12 @@ index 2f8266f..f037391 100644
   * Resolves when every helper call made on the handle so far has finished, whether or
   * not its caller waited for it. A store awaits this before it commits, so a helper is
 - * never cut in half by the end of its transaction. Never rejects.
-+ * never cut in half by the end of its transaction. Rejects only when private decision
-+ * evidence could not be written: a caller that swallowed that error must not commit.
++ * never cut in half by the end of its transaction. Rejects when a required admission
++ * check or evidence write failed: a caller that swallowed that error must not commit.
   */
  export async function intakeCallsSettled(handle: object): Promise<void> {
    const bound = bindings.get(handle);
-@@ -154,8 +175,19 @@ export async function intakeCallsSettled(handle: object): Promise<void> {
+@@ -154,8 +184,19 @@ export async function intakeCallsSettled(handle: object): Promise<void> {
    let tail: Promise<unknown>;
    do {
      tail = bound.tail;
@@ -5581,7 +6012,7 @@ index 2f8266f..f037391 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -243,9 +275,13 @@ function binding(tx: unknown): Binding {
+@@ -243,9 +284,13 @@ function binding(tx: unknown): Binding {
  
  /** Runs one whole helper as a unit on its handle. */
  function on<T>(tx: unknown, write: boolean, fn: (rows: IntakeRows) => Promise<T>): Promise<T> {
@@ -5596,7 +6027,7 @@ index 2f8266f..f037391 100644
    bound.tail = result.catch(() => undefined);
    return result;
  }
-@@ -535,7 +571,7 @@ export async function sealIntakeFinding(tx: object, input: {
+@@ -535,7 +580,7 @@ export async function sealIntakeFinding(tx: object, input: {
    const row: SealedIntakeFinding = {
      sealId, operationRef, payload, sealedAt: given.sealedAt as string, releaseAt: given.releaseAt as string,
    };
@@ -5605,7 +6036,7 @@ index 2f8266f..f037391 100644
    const text = canonicalize(row);
    return on(tx, true, async (rows) => {
      const claimText = await rows.claim(operationRef);
-@@ -558,6 +594,9 @@ export async function sealIntakeFinding(tx: object, input: {
+@@ -558,6 +603,9 @@ export async function sealIntakeFinding(tx: object, input: {
    });
  }
  
@@ -5615,7 +6046,7 @@ index 2f8266f..f037391 100644
  /**
   * Takes sealed payloads out of the sealed area: only those whose release time is at
   * or before `now`, oldest release first, at most `limit`. Writer transactions only.
-@@ -585,6 +624,122 @@ export async function consumeDueIntakeFindings(tx: object, input: {
+@@ -585,6 +633,143 @@ export async function consumeDueIntakeFindings(tx: object, input: {
    });
  }
  
@@ -5643,6 +6074,14 @@ index 2f8266f..f037391 100644
 +
 +/** The helpers attached to claimIntake as `claimIntake.admission`. Writer transactions only. */
 +export interface IntakeAdmissionApi {
++  /** Refuse a public revision collision with a held Finding, without revealing its identity. Writer transactions only. */
++  checkRevisionsAvailable(tx: object, revisionIds: readonly string[]): Promise<void>;
++  /**
++   * Refuse public text that repeats a held Finding, without saying which text or Finding.
++   * Compares with the seals of the given intake operations, or with every held seal when
++   * null. Writer transactions only.
++   */
++  checkTextAvailable(tx: object, publicText: readonly string[], operationRefs: readonly string[] | null): Promise<void>;
 +  /** Citations of the Findings of one intake that are still sealed, ordered by Finding id. */
 +  withheld(tx: object, operationRef: string): Promise<readonly WithheldFinding[]>;
 +  /** Include the file key only for matching observations to coverage summaries. */
@@ -5658,56 +6097,69 @@ index 2f8266f..f037391 100644
 +/** A sealed payload can be large, so few are held in memory at once. */
 +const SEAL_BATCH = 32;
 +
-+function citationOf(payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>): WithheldCoverage {
-+  try {
-+    const checked = validateFindingRecord(payload);
-+    if (checked.valid) {
-+      const record = checked.value;
-+      const context = parts?.get(record.manifest.manifestRevisionId);
-+      if (!parts || context) {
-+        const { entryKey, incomplete, kind } = admissionFinding(record, context);
-+        return Object.freeze({
-+          findingId: record.findingId, findingRevisionId: record.revisionId, ...record.manifest,
-+          concern: kind === "observation" ? "security" : kind, incomplete, entryKey,
-+        });
-+      }
++/** Canonical JSON orders members by name, so every seal of an operation starts with this text. */
++const sealPrefix = (operationRef: string): string => canonicalize({ operationRef }).slice(0, -1) + ",";
++
++/** Visits the held seals whose text starts with `prefix`, in id order, each checked against its stored digest. */
++async function eachHeldSeal(rows: IntakeRows, prefix: string, visit: (seal: SealedIntakeFinding) => void): Promise<void> {
++  const ids = await rows.heldSeals(prefix);
++  for (let i = 0; i < ids.length; i += SEAL_BATCH) {
++    const batch = ids.slice(i, i + SEAL_BATCH);
++    const texts = new Map((await rows.sealTexts(batch)).map((row) => [row.sealId, row]));
++    for (const sealId of batch) {
++      const stored = texts.get(sealId);
++      if (stored === undefined) throw integrity("stored intake state is not readable");
++      const seal = parse<SealedIntakeFinding>(stored.text);
++      if (seal.sealId !== sealId || contentDigest(seal) !== stored.digest) throw integrity("stored intake state is not readable");
++      visit(seal);
 +    }
-+  } catch {
-+    // Never propagate parser diagnostics containing sealed input.
 +  }
-+  throw integrity("stored intake state is not readable");
 +}
 +
 +async function withheldFindings(tx: object, operationRef: string,
 +  parts?: ReadonlyMap<string, AdmissionFindingContext>): Promise<readonly WithheldCoverage[]> {
 +  const ref = token(operationRef, "operation reference");
-+  // Canonical JSON orders members by name, so every seal of the operation starts with this text.
-+  const prefix = canonicalize({ operationRef: ref }).slice(0, -1) + ",";
++  const { citationOf } = binding(tx);
 +  return on(tx, true, async (rows) => {
-+    const ids = await rows.heldSeals(prefix);
 +    const found = new Map<string, WithheldCoverage>();
-+    for (let i = 0; i < ids.length; i += SEAL_BATCH) {
-+      const batch = ids.slice(i, i + SEAL_BATCH);
-+      const texts = new Map((await rows.sealTexts(batch)).map((row) => [row.sealId, row]));
-+      for (const sealId of batch) {
-+        const stored = texts.get(sealId);
-+        if (stored === undefined) throw integrity("stored intake state is not readable");
-+        const seal = parse<SealedIntakeFinding>(stored.text);
-+        if (seal.sealId !== sealId || seal.operationRef !== ref || contentDigest(seal) !== stored.digest) {
-+          throw integrity("stored intake state is not readable");
-+        }
-+        const citation = citationOf(seal.payload, parts);
-+        const other = found.get(citation.findingId);
-+        if (other !== undefined && canonicalize(other) !== canonicalize(citation)) throw integrity("stored intake state is not readable");
-+        found.set(citation.findingId, citation);
-+      }
-+    }
++    await eachHeldSeal(rows, sealPrefix(ref), (seal) => {
++      if (seal.operationRef !== ref) throw integrity("stored intake state is not readable");
++      const citation = citationOf(seal.payload, parts);
++      const other = found.get(citation.findingId);
++      if (other !== undefined && canonicalize(other) !== canonicalize(citation)) throw integrity("stored intake state is not readable");
++      found.set(citation.findingId, citation);
++    });
 +    return Object.freeze([...found.values()].sort((a, b) => ascending(a.findingId, b.findingId)));
 +  });
 +}
 +
 +const admissionApi: IntakeAdmissionApi = Object.freeze({
 +  required,
++  async checkRevisionsAvailable(tx: object, revisionIds: readonly string[]) {
++    const ids = revisionIds.map(id => token(id, "revision"));
++    // A failed guard must abort even if an internal caller catches its error.
++    await required(tx, () => on(tx, true, async (rows) => {
++      if (await rows.hasHeldRevision(ids)) {
++        throw new PersistenceError("invalid-record", "Invalid admission record set or reference");
++      }
++    }));
++  },
++  async checkTextAvailable(tx: object, publicText: readonly string[], operationRefs: readonly string[] | null) {
++    const prefixes = operationRefs === null ? [""]
++      : [...new Set(operationRefs)].map(ref => sealPrefix(token(ref, "operation reference")));
++    const { repeats } = binding(tx);
++    // A failed guard must abort even if an internal caller catches its error.
++    await required(tx, () => on(tx, true, async (rows) => {
++      let repeated: ((payload: JsonValue) => boolean) | undefined;
++      for (const prefix of prefixes) {
++        await eachHeldSeal(rows, prefix, ({ payload }) => {
++          if (repeats === undefined) throw integrity("stored intake state is not readable");
++          repeated ??= repeats(publicText);
++          if (repeated(payload)) throw new PersistenceError("invalid-record", "Invalid admission record set or reference");
++        });
++      }
++    }));
++  },
 +  withheldCoverage: withheldFindings,
 +  async withheld(tx: object, operationRef: string) {
 +    const rows = await withheldFindings(tx, operationRef);
@@ -5738,7 +6190,7 @@ index 2f8266f..f037391 100644
  // ---------------------------------------------------------------------------
  // Leases
  // ---------------------------------------------------------------------------
-@@ -908,15 +1063,18 @@ export interface MemoryIntakeState {
+@@ -908,15 +1093,18 @@ export interface MemoryIntakeState {
    /** kind, U+0000, operationRef to (pathKey to text). */
    readonly files: Map<string, { size: number; buckets: Map<string, Map<string, string>> }>;
    readonly seals: Map<string, MemorySeal>;
@@ -5758,7 +6210,7 @@ index 2f8266f..f037391 100644
  });
  
  const fileGroup = (kind: IntakeFileKind, operationRef: string): string => `${kind}\0${operationRef}`;
-@@ -973,6 +1131,16 @@ export function memoryIntakeBackend(read: () => MemoryIntakeState, write?: () =>
+@@ -973,6 +1161,30 @@ export function memoryIntakeBackend(read: () => MemoryIntakeState, write?: () =>
        files.delete(fileGroup("progress", operationRef));
        files.delete(fileGroup("checkpoint", operationRef));
      },
@@ -5772,10 +6224,24 @@ index 2f8266f..f037391 100644
 +        return seal?.text == null ? [] : [{ sealId, digest: seal.digest, text: seal.text }];
 +      });
 +    },
++    async hasHeldRevision(revisionIds) {
++      const ids = new Set(revisionIds);
++      for (const seal of read().seals.values()) {
++        if (seal.text === null) continue;
++        const { payload } = parse<SealedIntakeFinding>(seal.text);
++        // sealIntakeFinding also accepts opaque JSON. Only an object's own
++        // revisionId reserves a revision; prose and unrelated pins do not.
++        if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
++          const revisionId: unknown = Object.getOwnPropertyDescriptor(payload, "revisionId")?.value;
++          if (typeof revisionId === "string" && ids.has(revisionId)) return true;
++        }
++      }
++      return false;
++    },
      async sealDigest(sealId) {
        return read().seals.get(sealId)?.digest ?? null;
      },
-@@ -993,11 +1161,23 @@ export function memoryIntakeBackend(read: () => MemoryIntakeState, write?: () =>
+@@ -993,11 +1205,23 @@ export function memoryIntakeBackend(read: () => MemoryIntakeState, write?: () =>
        });
      },
    };
@@ -5800,15 +6266,16 @@ index 2f8266f..f037391 100644
    };
  }
 diff --git a/src/persistence/memory-store.ts b/src/persistence/memory-store.ts
-index bdf106a..22e9c88 100644
+index bdf106ae2bf7f8475b409b24ba153fbf7df94f04..5026877dfff0e84b8d4051055c3880aa11039eb5 100644
 --- a/src/persistence/memory-store.ts
 +++ b/src/persistence/memory-store.ts
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import { citeSealedFinding, repeatsSealedText } from "./admission-private.js";
 +import { bindAdmissionWriter, isAdmissionType } from "./admission-store.js";
  /**
   * In-memory reference implementation of the Store port (contracts.ts).
   *
-@@ -132,8 +133,11 @@ function readerOf(state: () => State): StoreReader {
+@@ -132,8 +134,11 @@ function readerOf(state: () => State): StoreReader {
    };
  }
  
@@ -5821,7 +6288,7 @@ index bdf106a..22e9c88 100644
    if (copy.sequence !== s.revisions.length + 1) throw integrity("revision sequence is not contiguous");
    if (typeof copy.revisionId !== "string" || typeof copy.subjectId !== "string") throw integrity("revision row has no ids");
    if (s.revisionIds.has(copy.revisionId)) throw integrity("revision id is already stored");
-@@ -217,6 +221,10 @@ export function createMemoryStore({ sourceWatermark }: MemoryStoreOptions = {}):
+@@ -217,12 +222,16 @@ export function createMemoryStore({ sourceWatermark }: MemoryStoreOptions = {}):
          append(() => events, appendEvent);
        },
      });
@@ -5832,8 +6299,24 @@ index bdf106a..22e9c88 100644
      // Intake helpers write to the same staged copy, so they commit or vanish with the appends.
      bindIntakeState(tx, memoryIntakeBackend(() => current().intake, () => {
        current();
+       if (staged === published) staged = copyState(published);
+       return staged.intake;
+-    }));
++    }), citeSealedFinding, repeatsSealedText);
+     try {
+       const result = await fn(tx);
+       // Intake helpers fn did not wait for still finish before the transaction ends.
+@@ -247,7 +256,7 @@ export function createMemoryStore({ sourceWatermark }: MemoryStoreOptions = {}):
+           if (!open) throw ended();
+           return snapshot;
+         };
+-        return await fn(bindIntakeState(Object.freeze(readerOf(state)), memoryIntakeBackend(() => state().intake)));
++        return await fn(bindIntakeState(Object.freeze(readerOf(state)), memoryIntakeBackend(() => state().intake), citeSealedFinding, repeatsSealedText));
+       } finally {
+         open = false;
+       }
 diff --git a/src/persistence/operations.ts b/src/persistence/operations.ts
-index b6222ea..adfa3b0 100644
+index b6222ea59eeeed199af50ecc06cb038a8514390e..adfa3b03a965d255fe0211a025789d1f76d76460 100644
 --- a/src/persistence/operations.ts
 +++ b/src/persistence/operations.ts
 @@ -16,7 +16,9 @@ import { validateWriteSet } from "./validation.js";
@@ -5859,7 +6342,7 @@ index b6222ea..adfa3b0 100644
    return { status: "succeeded", operationRef: entry.operationRef, replayed: true,
 diff --git a/src/persistence/postgres/admission-private.ts b/src/persistence/postgres/admission-private.ts
 new file mode 100644
-index 0000000..68092ae
+index 0000000000000000000000000000000000000000..68092aea1dfc477367fc5ef396ebfe097ea421ff
 --- /dev/null
 +++ b/src/persistence/postgres/admission-private.ts
 @@ -0,0 +1,59 @@
@@ -5923,7 +6406,7 @@ index 0000000..68092ae
 +  };
 +}
 diff --git a/src/persistence/postgres/discovery.ts b/src/persistence/postgres/discovery.ts
-index 4ec51e0..6c6ea04 100644
+index 4ec51e043b251d49a1ae7c73081f5cffd34835a1..6c6ea044b24a5580eeebfbbbe98096b0e9827f3a 100644
 --- a/src/persistence/postgres/discovery.ts
 +++ b/src/persistence/postgres/discovery.ts
 @@ -1,4 +1,5 @@
@@ -5981,7 +6464,7 @@ index 4ec51e0..6c6ea04 100644
        const items = postings.map((posting, i) => {
          const source = sources[i];
 diff --git a/src/persistence/postgres/index.ts b/src/persistence/postgres/index.ts
-index a9e6de1..8d01487 100644
+index a9e6de16b092f2fd4dcaf145fdb2819d87f6008e..8d01487c9f17850d65559af600adfc9e621ce742 100644
 --- a/src/persistence/postgres/index.ts
 +++ b/src/persistence/postgres/index.ts
 @@ -1,3 +1,4 @@
@@ -6031,10 +6514,14 @@ index a9e6de1..8d01487 100644
  /** Intake helpers fn did not wait for are queued on the handle; they finish while it is still open. */
  const draining = <H extends object, T>(fn: (handle: H) => Promise<T>) => async (handle: H): Promise<T> => {
 diff --git a/src/persistence/postgres/intake-state.ts b/src/persistence/postgres/intake-state.ts
-index 0919bbc..2348284 100644
+index 0919bbcab9f360e19df50a7cc2fab381321dd4bc..919c288118e461a405d1e43d8edfa9781733467b 100644
 --- a/src/persistence/postgres/intake-state.ts
 +++ b/src/persistence/postgres/intake-state.ts
-@@ -10,6 +10,7 @@
+@@ -7,9 +7,11 @@
+  * lock, so it commits or rolls back with the caller's other writes. No statement
+  * of the public store reads these tables.
+  */
++import { citeSealedFinding, repeatsSealedText } from "../admission-private.js";
  import type { Migration } from "../contracts.js";
  import { PersistenceError } from "../contracts.js";
  import { bindIntakeState, type IntakeBackend, type IntakeRows } from "../intake-state.js";
@@ -6042,7 +6529,7 @@ index 0919bbc..2348284 100644
  import { applyPrivateSchema, PRIVATE_MIGRATIONS, privateSchemaState } from "./migrations.js";
  import { integrity, type Session } from "./sql.js";
  
-@@ -53,6 +54,16 @@ WHERE kind = $1 AND operation_ref = $2 ORDER BY path_key COLLATE "C" LIMIT $3`,
+@@ -53,6 +55,23 @@ WHERE kind = $1 AND operation_ref = $2 ORDER BY path_key COLLATE "C" LIMIT $3`,
      async clearFiles(operationRef) {
        await session.query("DELETE FROM tessera_intake_files WHERE operation_ref = $1", [operationRef]);
      },
@@ -6056,19 +6543,27 @@ index 0919bbc..2348284 100644
 +AND seal_id IN (SELECT value FROM json_array_elements_text($1::text::json))`, [JSON.stringify(sealIds)]))
 +        .map((row) => ({ sealId: row.seal_id, digest: row.digest, text: row.canonical }));
 +    },
++    async hasHeldRevision(revisionIds) {
++      const [row] = await session.query<{ held: boolean }>(`SELECT EXISTS (
++SELECT 1 FROM tessera_intake_sealed WHERE canonical IS NOT NULL
++AND canonical::json->'payload'->>'revisionId' IN (SELECT value FROM json_array_elements_text($1::text::json))
++) AS held`, [JSON.stringify(revisionIds)]);
++      return row.held;
++    },
      sealDigest: (sealId) => one(session, "SELECT digest AS value FROM tessera_intake_sealed WHERE seal_id = $1", [sealId]),
      async putSeal(sealId, releaseMs, digest, text) {
        await session.query("INSERT INTO tessera_intake_sealed (seal_id, release_ms, digest, canonical) VALUES ($1, $2, $3, $4)",
-@@ -83,6 +94,8 @@ const ABSENT: IntakeRows = {
+@@ -83,6 +102,9 @@ const ABSENT: IntakeRows = {
    countFiles: async () => 0,
    listFiles: async () => [],
    clearFiles: async () => { throw refused(); },
 +  heldSeals: async () => [],
 +  sealTexts: async () => [],
++  hasHeldRevision: async () => false,
    sealDigest: async () => { throw refused(); },
    putSeal: async () => { throw refused(); },
    takeDue: async () => { throw refused(); },
-@@ -104,6 +117,7 @@ export function createPostgresIntakeState(
+@@ -104,6 +126,7 @@ export function createPostgresIntakeState(
  ): PostgresIntakeState {
    /** A committed transaction was seen with every private migration applied; tables are never dropped. */
    let ready = false;
@@ -6076,16 +6571,19 @@ index 0919bbc..2348284 100644
    return {
      bind(handle, run, writable) {
        let rows: IntakeRows | undefined;
-@@ -130,6 +144,7 @@ export function createPostgresIntakeState(
+@@ -130,8 +153,9 @@ export function createPostgresIntakeState(
        const backend: IntakeBackend = {
          writable,
          exec: (fn) => run(async (session) => fn(rows ??= await prepare(session))),
 +        admission: admission.bind(run),
        };
-       return bindIntakeState(handle, backend);
+-      return bindIntakeState(handle, backend);
++      return bindIntakeState(handle, backend, citeSealedFinding, repeatsSealedText);
      },
+   };
+ }
 diff --git a/src/persistence/postgres/migrations.ts b/src/persistence/postgres/migrations.ts
-index 31ef70c..97cb767 100644
+index 31ef70c19745e31aa1546d619fd9dcad18cb2ec8..97cb767391c5205ab3e59923636eb225284f5583 100644
 --- a/src/persistence/postgres/migrations.ts
 +++ b/src/persistence/postgres/migrations.ts
 @@ -238,12 +238,25 @@ CREATE INDEX tessera_intake_due ON tessera_intake_sealed (release_ms, seal_id) W
@@ -6159,7 +6657,7 @@ index 31ef70c..97cb767 100644
    }
  }
 diff --git a/src/persistence/postgres/rows.ts b/src/persistence/postgres/rows.ts
-index 5641a5f..e45e0a8 100644
+index 5641a5f63ab86a745b7068454c7d20c163dc31c6..e45e0a884e1929b8cc362e01cf4c0cb999b51bab 100644
 --- a/src/persistence/postgres/rows.ts
 +++ b/src/persistence/postgres/rows.ts
 @@ -1,5 +1,6 @@
@@ -6193,7 +6691,7 @@ index 5641a5f..e45e0a8 100644
 +  return decoded;
  }
 diff --git a/src/persistence/references.ts b/src/persistence/references.ts
-index 0c2c128..f801328 100644
+index 0c2c128286478f710ab09b547a93665ddb3eeb81..f801328e7b86ba13392c0514303ec8dcccbc1971 100644
 --- a/src/persistence/references.ts
 +++ b/src/persistence/references.ts
 @@ -1,3 +1,5 @@
@@ -6289,7 +6787,7 @@ index 0c2c128..f801328 100644
 +}
 diff --git a/test/admission-archive.test.mjs b/test/admission-archive.test.mjs
 new file mode 100644
-index 0000000..21b3950
+index 0000000000000000000000000000000000000000..21b39500cebefc9518313bc04fe2dc95c12e0539
 --- /dev/null
 +++ b/test/admission-archive.test.mjs
 @@ -0,0 +1,347 @@
@@ -6642,7 +7140,7 @@ index 0000000..21b3950
 +});
 diff --git a/test/admission-atomicity.test.mjs b/test/admission-atomicity.test.mjs
 new file mode 100644
-index 0000000..d6d5aa4
+index 0000000000000000000000000000000000000000..d6d5aa4d1ff61991ff4ceb4927c7a8d531f10c7b
 --- /dev/null
 +++ b/test/admission-atomicity.test.mjs
 @@ -0,0 +1,7 @@
@@ -6655,7 +7153,7 @@ index 0000000..d6d5aa4
 +}
 diff --git a/test/admission-authz.test.mjs b/test/admission-authz.test.mjs
 new file mode 100644
-index 0000000..d40d602
+index 0000000000000000000000000000000000000000..d40d602738a5dbd8a92079edac11f2be509bd07d
 --- /dev/null
 +++ b/test/admission-authz.test.mjs
 @@ -0,0 +1,310 @@
@@ -6971,7 +7469,7 @@ index 0000000..d40d602
 +});
 diff --git a/test/admission-curation.test.mjs b/test/admission-curation.test.mjs
 new file mode 100644
-index 0000000..f801e19
+index 0000000000000000000000000000000000000000..f801e19850f579deeaa6656defcff592e34681a3
 --- /dev/null
 +++ b/test/admission-curation.test.mjs
 @@ -0,0 +1,333 @@
@@ -7310,7 +7808,7 @@ index 0000000..f801e19
 +});
 diff --git a/test/admission-current.test.mjs b/test/admission-current.test.mjs
 new file mode 100644
-index 0000000..a2408a8
+index 0000000000000000000000000000000000000000..a2408a8b2f45adc0b5c258e7d724967507afdc55
 --- /dev/null
 +++ b/test/admission-current.test.mjs
 @@ -0,0 +1,200 @@
@@ -7516,7 +8014,7 @@ index 0000000..a2408a8
 +});
 diff --git a/test/admission-discovery.test.mjs b/test/admission-discovery.test.mjs
 new file mode 100644
-index 0000000..dd0e79a
+index 0000000000000000000000000000000000000000..dd0e79ad97a8bb945170691dff361f5d0dbade57
 --- /dev/null
 +++ b/test/admission-discovery.test.mjs
 @@ -0,0 +1,262 @@
@@ -7784,7 +8282,7 @@ index 0000000..dd0e79a
 +});
 diff --git a/test/admission-gap-policy.test.mjs b/test/admission-gap-policy.test.mjs
 new file mode 100644
-index 0000000..013a7f2
+index 0000000000000000000000000000000000000000..013a7f2e14c83371bc4b44da74ceabd84076cc3d
 --- /dev/null
 +++ b/test/admission-gap-policy.test.mjs
 @@ -0,0 +1,276 @@
@@ -8066,7 +8564,7 @@ index 0000000..013a7f2
 +});
 diff --git a/test/admission-gates.test.mjs b/test/admission-gates.test.mjs
 new file mode 100644
-index 0000000..3e4bda4
+index 0000000000000000000000000000000000000000..3e4bda4d17d7363f528e444fbf9a4cbea30e95f1
 --- /dev/null
 +++ b/test/admission-gates.test.mjs
 @@ -0,0 +1,406 @@
@@ -8478,7 +8976,7 @@ index 0000000..3e4bda4
 +});
 diff --git a/test/admission-history.test.mjs b/test/admission-history.test.mjs
 new file mode 100644
-index 0000000..49f4f98
+index 0000000000000000000000000000000000000000..49f4f986014c3eb06f8e910a093f928c33cf30a1
 --- /dev/null
 +++ b/test/admission-history.test.mjs
 @@ -0,0 +1,5 @@
@@ -8489,7 +8987,7 @@ index 0000000..49f4f98
 +register(openPgliteStore, "PGlite");
 diff --git a/test/admission-intake.test.mjs b/test/admission-intake.test.mjs
 new file mode 100644
-index 0000000..2b55471
+index 0000000000000000000000000000000000000000..2b55471901648c5393376f72d91c02798e2d7f5e
 --- /dev/null
 +++ b/test/admission-intake.test.mjs
 @@ -0,0 +1,200 @@
@@ -8695,7 +9193,7 @@ index 0000000..2b55471
 +});
 diff --git a/test/admission-ledger.test.mjs b/test/admission-ledger.test.mjs
 new file mode 100644
-index 0000000..00868d7
+index 0000000000000000000000000000000000000000..00868d79e665ba730e5062b20e1cc9d580b34f06
 --- /dev/null
 +++ b/test/admission-ledger.test.mjs
 @@ -0,0 +1,189 @@
@@ -8890,7 +9388,7 @@ index 0000000..00868d7
 +});
 diff --git a/test/admission-outcomes.test.mjs b/test/admission-outcomes.test.mjs
 new file mode 100644
-index 0000000..f3307bb
+index 0000000000000000000000000000000000000000..f3307bb72c831d99882637e46ecfcdc02b12f3da
 --- /dev/null
 +++ b/test/admission-outcomes.test.mjs
 @@ -0,0 +1,6 @@
@@ -8902,7 +9400,7 @@ index 0000000..f3307bb
 +describe("admission outcomes (PGlite)", () => register(openPgliteStore));
 diff --git a/test/admission-privacy.test.mjs b/test/admission-privacy.test.mjs
 new file mode 100644
-index 0000000..ed113c8
+index 0000000000000000000000000000000000000000..ed113c8e7fbf09c3b911ec7cd4e6e52ed7270143
 --- /dev/null
 +++ b/test/admission-privacy.test.mjs
 @@ -0,0 +1,5 @@
@@ -8913,7 +9411,7 @@ index 0000000..ed113c8
 +register(openPgliteStore);
 diff --git a/test/admission-private.test.mjs b/test/admission-private.test.mjs
 new file mode 100644
-index 0000000..418c691
+index 0000000000000000000000000000000000000000..418c691f79266115a9b090195225d4f7f21e0b18
 --- /dev/null
 +++ b/test/admission-private.test.mjs
 @@ -0,0 +1,327 @@
@@ -9244,9 +9742,117 @@ index 0000000..418c691
 +  const reopened = await openPostgresStore({ client });
 +  await assert.rejects(evidenceOf(reopened), { code: "integrity" });
 +});
+diff --git a/test/admission-r2-access.test.mjs b/test/admission-r2-access.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0cdee9bd64062d6216f4f8acee6cdb2f75a46f5
+--- /dev/null
++++ b/test/admission-r2-access.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-access.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-held-ids.test.mjs b/test/admission-r2-held-ids.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9361fd1e88c18ed012b0bf0b1ee21da533915e84
+--- /dev/null
++++ b/test/admission-r2-held-ids.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-held-ids.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-paging.test.mjs b/test/admission-r2-paging.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7cab89ce60657d1884de7a10ca7e05ab268042db
+--- /dev/null
++++ b/test/admission-r2-paging.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-paging.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-privacy.test.mjs b/test/admission-r2-privacy.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0711189e11cdac92a5489ec3578ab417a25a0b37
+--- /dev/null
++++ b/test/admission-r2-privacy.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-privacy.mjs";
++
++register(openMemory);
++register(openPgliteStore);
+diff --git a/test/admission-r2-prose.test.mjs b/test/admission-r2-prose.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..73db8ad7e782fffeabfdf49de46e79490ab9b303
+--- /dev/null
++++ b/test/admission-r2-prose.test.mjs
+@@ -0,0 +1,6 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register, registerMatching } from "./support/admission/r2-prose.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
++registerMatching();
+diff --git a/test/admission-r2-reassess.test.mjs b/test/admission-r2-reassess.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..986f3befe3d5e3dd182e96808b27c12fc638f507
+--- /dev/null
++++ b/test/admission-r2-reassess.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-reassess.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-recusal.test.mjs b/test/admission-r2-recusal.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dfe9814884a128699f2a9f81ac40f8c3384a331b
+--- /dev/null
++++ b/test/admission-r2-recusal.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-recusal.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-retry.test.mjs b/test/admission-r2-retry.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2daf86748f47732144045c44398d5cc08074750
+--- /dev/null
++++ b/test/admission-r2-retry.test.mjs
+@@ -0,0 +1,5 @@
++import { openMemory, openPgliteStore } from "./support/admission/fixtures.mjs";
++import { register } from "./support/admission/r2-retry.mjs";
++
++register(openMemory, "memory");
++register(openPgliteStore, "PGlite");
+diff --git a/test/admission-r2-types.test.mjs b/test/admission-r2-types.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2316cfe775843675a055aebcd6ac360e9871d4c0
+--- /dev/null
++++ b/test/admission-r2-types.test.mjs
+@@ -0,0 +1,13 @@
++import assert from "node:assert/strict";
++import { spawnSync } from "node:child_process";
++import test from "node:test";
++
++test("public admission receipts and discovery compile against emitted declarations", () => {
++  const result = spawnSync(process.execPath, [
++    "node_modules/typescript/bin/tsc", "--ignoreConfig", "--noEmit", "--strict",
++    "--target", "ES2024", "--module", "NodeNext", "--moduleResolution", "NodeNext",
++    "--types", "node", "--pretty", "false", "test/support/admission/r2-types/consumer.mts",
++  ], { cwd: new URL("../", import.meta.url), encoding: "utf8" });
++  if (result.error) throw result.error;
++  assert.equal(result.status, 0, result.stdout + result.stderr);
++});
 diff --git a/test/admission-records.test.mjs b/test/admission-records.test.mjs
 new file mode 100644
-index 0000000..9d0e28c
+index 0000000000000000000000000000000000000000..9d0e28c5d95eac0421c82cc75ad2df0d661694ef
 --- /dev/null
 +++ b/test/admission-records.test.mjs
 @@ -0,0 +1,667 @@
@@ -9919,7 +10525,7 @@ index 0000000..9d0e28c
 +});
 diff --git a/test/admission-service.test.mjs b/test/admission-service.test.mjs
 new file mode 100644
-index 0000000..ba09dd0
+index 0000000000000000000000000000000000000000..ba09dd0e55dc6e12077f3bdb278c6e076a4eeb25
 --- /dev/null
 +++ b/test/admission-service.test.mjs
 @@ -0,0 +1,77 @@
@@ -10002,7 +10608,7 @@ index 0000000..ba09dd0
 +}
 diff --git a/test/admission-store.test.mjs b/test/admission-store.test.mjs
 new file mode 100644
-index 0000000..015e779
+index 0000000000000000000000000000000000000000..015e77965dc0e831c956fb46522fa2b87c57d8dc
 --- /dev/null
 +++ b/test/admission-store.test.mjs
 @@ -0,0 +1,232 @@
@@ -10240,7 +10846,7 @@ index 0000000..015e779
 +});
 diff --git a/test/admission-views.test.mjs b/test/admission-views.test.mjs
 new file mode 100644
-index 0000000..dfae871
+index 0000000000000000000000000000000000000000..dfae8711e3d625231e7c074a86f980bac2b52a43
 --- /dev/null
 +++ b/test/admission-views.test.mjs
 @@ -0,0 +1,137 @@
@@ -10383,10 +10989,10 @@ index 0000000..dfae871
 +});
 diff --git a/test/postgres/admission.test.mjs b/test/postgres/admission.test.mjs
 new file mode 100644
-index 0000000..8c52c4f
+index 0000000000000000000000000000000000000000..9eeb064a240a6d58c952aa15d0da863063c399e8
 --- /dev/null
 +++ b/test/postgres/admission.test.mjs
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,394 @@
 +// Admission conformance on real PostgreSQL. The four shared suites run unchanged
 +// against the delivered driver, followed by cases only separate connections and
 +// separate database schemas can prove. Nothing here is skipped or emulated:
@@ -10411,6 +11017,14 @@ index 0000000..8c52c4f
 +import { register as registerHistory } from "../support/admission/history.mjs";
 +import { register as registerOutcomes } from "../support/admission/outcomes.mjs";
 +import { register as registerPrivacy } from "../support/admission/privacy.mjs";
++import { register as registerR2Access } from "../support/admission/r2-access.mjs";
++import { register as registerR2HeldIds } from "../support/admission/r2-held-ids.mjs";
++import { register as registerR2Paging } from "../support/admission/r2-paging.mjs";
++import { register as registerR2Privacy } from "../support/admission/r2-privacy.mjs";
++import { register as registerR2Prose } from "../support/admission/r2-prose.mjs";
++import { register as registerR2Reassess } from "../support/admission/r2-reassess.mjs";
++import { register as registerR2Recusal } from "../support/admission/r2-recusal.mjs";
++import { register as registerR2Retry } from "../support/admission/r2-retry.mjs";
 +import { bounded, sandbox, waitForWriterLock } from "../support/persistence/real-postgres.mjs";
 +
 +const options = { timeout: 60_000 };
@@ -10424,6 +11038,15 @@ index 0000000..8c52c4f
 +describe("admission history (real PostgreSQL)", { concurrency: false }, () => registerHistory(open, "real PostgreSQL"));
 +describe("admission atomicity (real PostgreSQL)", { concurrency: false }, () => registerAtomicity(open));
 +describe("admission privacy (real PostgreSQL)", { concurrency: false }, () => registerPrivacy(open));
++// Round 2 repair suites: the same cases the memory and PGlite files run, on the delivered driver.
++describe("admission r2 access (real PostgreSQL)", { concurrency: false }, () => registerR2Access(open, "real PostgreSQL"));
++describe("admission r2 held-ids (real PostgreSQL)", { concurrency: false }, () => registerR2HeldIds(open, "real PostgreSQL"));
++describe("admission r2 paging (real PostgreSQL)", { concurrency: false }, () => registerR2Paging(open, "real PostgreSQL"));
++describe("admission r2 privacy (real PostgreSQL)", { concurrency: false }, () => registerR2Privacy(open, "real PostgreSQL"));
++describe("admission r2 prose (real PostgreSQL)", { concurrency: false }, () => registerR2Prose(open, "real PostgreSQL"));
++describe("admission r2 reassess (real PostgreSQL)", { concurrency: false }, () => registerR2Reassess(open, "real PostgreSQL"));
++describe("admission r2 recusal (real PostgreSQL)", { concurrency: false }, () => registerR2Recusal(open, "real PostgreSQL"));
++describe("admission r2 retry (real PostgreSQL)", { concurrency: false }, () => registerR2Retry(open, "real PostgreSQL"));
 +
 +function succeeded(result) {
 +  assert.equal(result.status, "succeeded", JSON.stringify(result));
@@ -10766,7 +11389,7 @@ index 0000000..8c52c4f
 +}
 diff --git a/test/support/admission/atomicity.mjs b/test/support/admission/atomicity.mjs
 new file mode 100644
-index 0000000..40c30be
+index 0000000000000000000000000000000000000000..40c30bea57f1588f851cd3a4869f710f51bd8bfd
 --- /dev/null
 +++ b/test/support/admission/atomicity.mjs
 @@ -0,0 +1,556 @@
@@ -11328,7 +11951,7 @@ index 0000000..40c30be
 +}
 diff --git a/test/support/admission/fixtures.mjs b/test/support/admission/fixtures.mjs
 new file mode 100644
-index 0000000..5dbc1af
+index 0000000000000000000000000000000000000000..5dbc1af47f5669314aba862621c08b59e799a083
 --- /dev/null
 +++ b/test/support/admission/fixtures.mjs
 @@ -0,0 +1,451 @@
@@ -11785,7 +12408,7 @@ index 0000000..5dbc1af
 +}
 diff --git a/test/support/admission/history.mjs b/test/support/admission/history.mjs
 new file mode 100644
-index 0000000..1f488e6
+index 0000000000000000000000000000000000000000..1f488e64a0035dcfb5d2908c32b61132adf24938
 --- /dev/null
 +++ b/test/support/admission/history.mjs
 @@ -0,0 +1,312 @@
@@ -12103,7 +12726,7 @@ index 0000000..1f488e6
 +}
 diff --git a/test/support/admission/outcomes.mjs b/test/support/admission/outcomes.mjs
 new file mode 100644
-index 0000000..e6c393d
+index 0000000000000000000000000000000000000000..e6c393d6de078a81100d928397c2a12ac5339df8
 --- /dev/null
 +++ b/test/support/admission/outcomes.mjs
 @@ -0,0 +1,337 @@
@@ -12446,7 +13069,7 @@ index 0000000..e6c393d
 +}
 diff --git a/test/support/admission/privacy.mjs b/test/support/admission/privacy.mjs
 new file mode 100644
-index 0000000..b122ede
+index 0000000000000000000000000000000000000000..b122ede0f27e330e0489c12be4e22ed3c4d8f5ed
 --- /dev/null
 +++ b/test/support/admission/privacy.mjs
 @@ -0,0 +1,135 @@
@@ -12585,3 +13208,1220 @@ index 0000000..b122ede
 +    assert.equal(result.incompleteCoverage, true);
 +  });
 +}
+diff --git a/test/support/admission/r2-access.mjs b/test/support/admission/r2-access.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b12441c726dc96317fda1a6e0c616a76f4532f48
+--- /dev/null
++++ b/test/support/admission/r2-access.mjs
+@@ -0,0 +1,127 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { readAdmissionCurrent } from "../../../dist/admission/current.js";
++import { getArchiveRecord, searchAdmission } from "../../../dist/admission/views.js";
++import { admissionHistory } from "../../../dist/persistence/admission-archive.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService, restoreArchive } from "../../../dist/persistence/export.js";
++import { canonicalDigest } from "../../../dist/persistence/jcs.js";
++import { AT, collections, decisionSet, determination, openMemory, policy, publishIntake } from "./fixtures.mjs";
++
++function complete(run) {
++  return {
++    kind: "complete-intake", description: "All uploaded parts.", intake: run.intake,
++    manifest: run.disposition.manifest, partsDigest: run.disposition.partsDigest,
++    partCount: run.parts.length, entryCount: run.facts.entries.length,
++  };
++}
++
++// Simulate the pre-repair writer, which accepted the alternate encoding as
++// a first determination. Reads must still fail closed on that old ledger.
++async function checkLegacy(contents, allowed, change) {
++  const { revisions, operations } = structuredClone(contents);
++  const row = revisions.find(r => r.revisionId === change.revisionId);
++  row.record = change;
++  row.sha256 = canonicalDigest(change);
++  const state = await readAdmissionCurrent({
++    async counts() { return contents.manifest.counts; },
++    async listRevisions(after, limit) { return revisions.slice(after, after + limit); },
++  });
++  for (const scope of [allowed.scope, change.scope]) {
++    assert.equal(state.latestAccess(change.collectionId, scope).revisionId, change.revisionId);
++  }
++  const verify = admissionHistory(revisions);
++  for (const op of operations) {
++    const batch = revisions.filter(r => r.operationRef === op.operationRef);
++    if (op.operationRef === row.operationRef) {
++      assert.throws(() => verify(op, batch), { code: "archive-invalid" });
++      return;
++    }
++    verify(op, batch);
++  }
++  assert.fail("Missing determination operation");
++}
++
++export function register(open, label = open.name) {
++  for (const first of ["entries", "complete-intake"]) for (const result of ["denied", "restricted"]) {
++    test(label + " L1 " + first + " allowance then " + result + " across whole-intake encodings", async t => {
++      const store = await open(t);
++      const { core, authorizer } = collections();
++      const options = { store, authorizer, clock: () => AT };
++      const curation = createAdmissionCuration(options);
++      const ops = createAdmissionOperations(options);
++      const run = await publishIntake(store);
++      const published = policy();
++      const entries = determination({ run }).scope;
++      entries.manifests.reverse();
++      for (const part of entries.manifests) part.entryKeys.reverse();
++      const [scope, alternate] = first === "entries" ? [entries, complete(run)] : [complete(run), entries];
++      const allowed = determination({ scope });
++      const initial = decisionSet("core", { run, policy: published, determination: allowed });
++      initial.decision.disposition.core.scope = scope;
++
++      async function call(method, handle, record, operationRef, error) {
++        const before = await store.read(reader => reader.counts());
++        const response = await method(handle.actor, handle.grant, { operationRef, record });
++        if (!error) return assert.equal(response.status, "succeeded", JSON.stringify(response));
++        assert.equal(response.error?.code, error, JSON.stringify(response));
++        await store.read(async reader => {
++          assert.deepEqual(await reader.counts(), before);
++          assert.equal(await reader.operation(operationRef), null);
++          assert.equal(await reader.revision(record.revisionId), null);
++        });
++      }
++
++      await call(curation.publishPolicy, core.decide, published, "policy");
++      await call(curation.submit, core.submit, initial.candidate, "submit");
++      await call(curation.determine, core.determine, allowed, "allow");
++      await call(ops.decide, core.decide, initial.decision, "admit");
++      const archiveId = initial.archives[0].archiveRecordId;
++      const unlinked = determination({ scope: alternate, serial: 2, result });
++      await call(curation.determine, core.determine, unlinked, "fork", "stale-revision");
++      const update = { serial: 2, result, previous: allowed };
++      await call(curation.determine, core.determine, determination({ ...update, scope: alternate }),
++        "switch", "invalid-record");
++      const changed = determination(update);
++      await call(curation.determine, core.determine, changed, "change");
++
++      // A narrower allowance is independent even though it shares the primary manifest.
++      const subset = determination({ run, partial: true, serial: 3 });
++      await call(curation.determine, core.determine, subset, "subset");
++      const otherScope = structuredClone(entries);
++      const primary = otherScope.manifests.at(-1);
++      primary.entryKeys.pop();
++      if (!primary.entryKeys.length) otherScope.manifests.pop();
++      const other = determination({ scope: otherScope, serial: 5, result: "denied" });
++      await call(curation.determine, core.determine, other, "other-subset");
++      const next = decisionSet("core", { run, policy: published, serial: 4, determination: allowed });
++      await call(curation.submit, core.submit, next.candidate, "submit-next");
++      for (const encoding of [scope, alternate]) {
++        next.decision.disposition.core.scope = encoding;
++        await call(ops.decide, core.decide, next.decision, "stale-" + encoding.kind, "stale-revision");
++      }
++      assert.equal(await getArchiveRecord(store, next.archives[0].archiveRecordId), null);
++      const view = await getArchiveRecord(store, archiveId);
++      assert.deepEqual(view.historicalAccessPin, { determinationRevisionId: allowed.revisionId });
++      assert.deepEqual(view.latestAccess, { determinationId: changed.determinationId,
++        revisionId: changed.revisionId, result });
++      const search = await searchAdmission(store, { recordType: "access-determination" });
++      assert.deepEqual(search.items.map(r => [r.revisionId, r.current]),
++        [[allowed.revisionId, false], [changed.revisionId, true], [subset.revisionId, true], [other.revisionId, true]]);
++
++      const actor = { id: "exporter" };
++      const grant = { id: "export", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++      const api = createArchiveService({ ...options, authorizer: createAuthorizer([grant]) });
++      const exported = await api.exportArchive(actor, grant);
++      assert.equal(exported.status, "succeeded", JSON.stringify(exported.error));
++      const copy = openMemory(t);
++      const contents = await restoreArchive(copy, exported.archive);
++      const restored = await getArchiveRecord(copy, archiveId);
++      assert.deepEqual(restored.historicalAccessPin, view.historicalAccessPin);
++      assert.deepEqual(restored.latestAccess, view.latestAccess);
++      await checkLegacy(contents, allowed, unlinked);
++    });
++  }
++}
+diff --git a/test/support/admission/r2-held-ids.mjs b/test/support/admission/r2-held-ids.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f78b8c549223d2dc8fe1d7a9b00551399f8ca665
+--- /dev/null
++++ b/test/support/admission/r2-held-ids.mjs
+@@ -0,0 +1,162 @@
++import assert from "node:assert/strict";
++import { spawnSync } from "node:child_process";
++import { mkdir, mkdtemp, rm } from "node:fs/promises";
++import { join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { test } from "node:test";
++import { searchAdmission } from "../../../dist/admission/views.js";
++import { createIntakeRelease } from "../../../dist/intake/release.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { privateAdmissionEvidence } from "../../../dist/persistence/admission-private.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService, readArchive, restoreArchive, writeArchiveDir } from "../../../dist/persistence/export.js";
++import { intakeClaim } from "../../../dist/persistence/intake-state.js";
++import { dump } from "../persistence/conformance.mjs";
++import { AT, RELEASE_AT, collections, decisionSet, publishIntake } from "./fixtures.mjs";
++
++const CLI = fileURLToPath(new URL("../../../dist/cli/inspect.js", import.meta.url));
++const SCRATCH = fileURLToPath(new URL("../../scratch/", import.meta.url));
++const RESTRICTED_RELEASE_AT = "2099-01-01T00:00:00.000Z";
++
++function succeeded(result) {
++  assert.equal(result.status, "succeeded", JSON.stringify(result));
++  return result.receipt;
++}
++
++function privateValues(run) {
++  return [...run.findings.sealed, ...run.findings.restricted]
++    .flatMap(f => [f.findingId, f.revisionId, f.detail]);
++}
++
++function opaque(value, run) {
++  const text = typeof value === "string" ? value : JSON.stringify(value);
++  for (const hidden of privateValues(run)) assert.ok(!text.includes(hidden), "Held Finding leaked");
++}
++
++async function setup(store, { foreignIntake = false } = {}) {
++  const config = collections();
++  const heldRun = await publishIntake(store, { public: true, sealed: true, restricted: true });
++  const run = foreignIntake ? await publishIntake(store, { operationRef: "separate-intake" }) : heldRun;
++  const set = decisionSet("both", { run });
++  const options = { store, authorizer: config.authorizer, clock: () => AT };
++  const curation = createAdmissionCuration(options);
++  const ops = createAdmissionOperations(options);
++  const invoke = (method, handle, record, operationRef) => (method in curation ? curation : ops)[method](
++    handle.actor, handle.grant, { operationRef, record });
++  const apply = async (method, handle, record, ref) => succeeded(await invoke(method, handle, record, ref));
++  await apply("publishPolicy", config.core.decide, set.policy, "policy");
++  await apply("submit", config.core.submit, set.candidate, "submit");
++  return { store, config, heldRun, run, set, invoke, apply };
++}
++
++async function refuse(s, method, handle, record, proposed) {
++  const before = await s.store.read(dump);
++  const heldBefore = await s.heldRun.readWithheld();
++  const result = await s.invoke(method, handle, record, "held-collision");
++  assert.deepEqual(result, { status: "invalid", operationRef: "held-collision",
++    error: { code: "invalid-record", message: "Admission operation failed" } });
++  opaque(result, s.heldRun);
++  assert.deepEqual(await s.store.read(dump), before, "Refusal must roll back every public effect");
++  await s.store.read(async reader => {
++    assert.equal(await intakeClaim(reader, "held-collision"), null, "No claim persisted");
++    assert.equal(await reader.operation("held-collision"), null, "No receipt persisted");
++    for (const row of proposed) {
++      assert.equal(await reader.revision(row.revisionId), null);
++      const subject = row.determinationId ?? row.decisionId ?? row.archiveRecordId;
++      assert.equal(await reader.head(subject), null);
++    }
++    if (method === "decide") {
++      assert.equal(await privateAdmissionEvidence(reader, record.revisionId), null, "No private evidence persisted");
++    }
++  });
++  assert.deepEqual(await s.heldRun.readWithheld(), heldBefore, "Refusal must preserve held Findings");
++}
++
++async function checkPublicSurfaces(t, open, s) {
++  const actor = { id: "archive-reader" };
++  const grant = { id: "held-id-export", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++  const service = createArchiveService({ store: s.store, authorizer: createAuthorizer([grant]), clock: () => AT });
++  const result = await service.exportArchive(actor, grant);
++  assert.equal(result.status, "succeeded", JSON.stringify(result));
++  opaque(result.archive, s.heldRun);
++  const parsed = readArchive(result.archive);
++  const restored = await open(t);
++  assert.deepEqual(await restoreArchive(restored, result.archive), parsed);
++  for (const store of [s.store, restored]) {
++    const page = await searchAdmission(store, { asOf: AT, limit: 100 });
++    assert.equal(page.nextCursor, null);
++    assert.ok(page.items.some(row => row.recordType === "intake-disposition"));
++    assert.ok(page.items.some(row => row.recordType === "admission-decision"));
++    opaque(page, s.heldRun);
++  }
++  await mkdir(SCRATCH, { recursive: true });
++  const directory = await mkdtemp(join(SCRATCH, "held-ids-"));
++  t.after(() => rm(directory, { recursive: true, force: true }));
++  await writeArchiveDir(directory, result.archive, "records");
++  for (const args of [["--admission"], ["--archive-record", s.set.archives[0].archiveRecordId]]) {
++    const inspected = spawnSync(process.execPath, [CLI, "--archive", directory, ...args, "--json"],
++      { encoding: "utf8" });
++    assert.equal(inspected.status, 0, inspected.stderr);
++    opaque(inspected.stdout + inspected.stderr, s.heldRun);
++  }
++}
++
++async function releaseHeld(s) {
++  const { actor, grant, authorizer } = s.heldRun;
++  for (const [kind, at] of [["sealed", RELEASE_AT], ["restricted", RESTRICTED_RELEASE_AT]]) {
++    const release = createIntakeRelease({ store: s.store, authorizer, clock: () => at });
++    const ref = "release-" + kind;
++    const result = await release.release(actor, grant, { operationRef: ref });
++    const receipt = succeeded(result);
++    const finding = s.heldRun.findings[kind][0];
++    assert.deepEqual(receipt.revisions.map(row => row.revisionId), [finding.revisionId]);
++    assert.deepEqual((await s.store.read(r => r.revision(finding.revisionId))).record, finding);
++    assert.deepEqual(succeeded(await release.release(actor, grant, { operationRef: ref })), receipt);
++  }
++  assert.deepEqual(await s.heldRun.readWithheld(), []);
++}
++
++/** Shared operation regressions, usable with memory, PGlite or a real PostgreSQL store. */
++export function register(open, label = open.name) {
++  for (const kind of ["sealed", "restricted"]) {
++    for (const target of ["determination", "decision", "core", "registry"]) {
++      test(`${label} refuses a ${kind} revision as a public ${target} and preserves release`, async t => {
++        const s = await setup(await open(t));
++        const { core } = s.config;
++        const { set } = s;
++        const finding = s.heldRun.findings[kind][0];
++        const original = structuredClone(set);
++        if (target === "determination") {
++          set.determination.revisionId = finding.revisionId;
++          await refuse(s, "determine", core.determine, set.determination, [set.determination]);
++          await s.apply("determine", core.determine, original.determination, "held-collision");
++        } else {
++          await s.apply("determine", core.determine, set.determination, "access");
++          if (target === "decision") {
++            set.decision.revisionId = finding.revisionId;
++          } else {
++            // The operation derives archive rows from these reciprocal pins.
++            set.decision.disposition[target].archiveRecord.archiveRecordRevisionId = finding.revisionId;
++            set.archives.find(row => row.archiveClass === (target === "core" ? "core" : "historical-registry"))
++              .revisionId = finding.revisionId;
++          }
++          await refuse(s, "decide", core.decide, set.decision, [set.decision, ...set.archives]);
++        }
++        // The failed reference is reusable, and valid local IDs still append atomically.
++        const ref = target === "determination" ? "decide" : "held-collision";
++        const receipt = await s.apply("decide", core.decide, original.decision, ref);
++        assert.deepEqual(receipt.revisions.map(row => row.revisionId), original.records.map(row => row.revisionId));
++        await checkPublicSurfaces(t, open, s);
++        await releaseHeld(s);
++      });
++    }
++  }
++
++  test(`${label} held revision checks include Findings from another intake`, async t => {
++    const s = await setup(await open(t), { foreignIntake: true });
++    s.set.determination.revisionId = s.heldRun.findings.restricted[0].revisionId;
++    await refuse(s, "determine", s.config.core.determine, s.set.determination, [s.set.determination]);
++    await releaseHeld(s);
++  });
++}
+diff --git a/test/support/admission/r2-paging.mjs b/test/support/admission/r2-paging.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..db8c07549bbed5b05e9d91004375bb1012c947e0
+--- /dev/null
++++ b/test/support/admission/r2-paging.mjs
+@@ -0,0 +1,82 @@
++import assert from "node:assert/strict";
++import { execFileSync } from "node:child_process";
++import { mkdir, mkdtemp, rm } from "node:fs/promises";
++import { join } from "node:path";
++import { test } from "node:test";
++import { fileURLToPath } from "node:url";
++import { getArchiveRecord, searchAdmission } from "../../../dist/admission/views.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService, writeArchiveDir } from "../../../dist/persistence/export.js";
++import { AT, collections, decisionSet, publishIntake } from "./fixtures.mjs";
++
++const cli = fileURLToPath(new URL("../../../dist/cli/inspect.js", import.meta.url));
++const scratch = fileURLToPath(new URL("../../scratch/", import.meta.url));
++
++async function populate(store) {
++  const { core, grants, admission } = collections();
++  const actor = { id: "archive-reader" };
++  const grant = { id: "archive-reader-grant", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++  const options = { store, authorizer: createAuthorizer([...grants, grant], admission), clock: () => AT };
++  const curate = createAdmissionCuration(options);
++  const ops = createAdmissionOperations(options);
++  const set = decisionSet("both", { collection: core, run: await publishIntake(store) });
++  for (const [method, handle, record] of [
++    [curate.publishPolicy, core.decide, set.policy],
++    [curate.submit, core.submit, set.candidate],
++    [curate.determine, core.determine, set.determination],
++    [ops.decide, core.decide, set.decision],
++  ]) {
++    const result = await method(handle.actor, handle.grant, { operationRef: record.recordType, record });
++    assert.equal(result.status, "succeeded", JSON.stringify(result.error));
++  }
++  const result = await createArchiveService(options).exportArchive(actor, grant);
++  assert.equal(result.status, "succeeded", JSON.stringify(result.error));
++  return { ...set, archive: result.archive };
++}
++
++export function register(open, label = open.name) {
++  test(label + " filtered admission pages and linked history survive archive export", async t => {
++    const store = await open(t);
++    const { decision, archives: [core, registry], archive } = await populate(store);
++    await mkdir(scratch, { recursive: true });
++    const dir = await mkdtemp(join(scratch, "paging-"));
++    t.after(() => rm(dir, { recursive: true, force: true }));
++    await writeArchiveDir(dir, archive, "records");
++    const inspect = (...args) => execFileSync(process.execPath,
++      [cli, "--archive", dir, "--limit", "1", ...args], { encoding: "utf8" });
++
++    const recordType = "admission-decision";
++    const page = await searchAdmission(store, { recordType, limit: 1 });
++    assert.deepEqual(page.items.map(item => item.revisionId), [decision.revisionId]);
++    assert.ok(page.items[0].sequence > 1);
++    assert.equal(page.nextCursor, null);
++    const output = inspect("--admission", "--type", recordType);
++    assert.ok(output.includes(decision.revisionId));
++    assert.doesNotMatch(output, /not in this store/);
++    assert.match(inspect("--admission", "--type", "admission-reassessment"), /not in this store/);
++
++    const first = await searchAdmission(store, { limit: 1 });
++    assert.equal(first.items.length, 1);
++    assert.ok(first.nextCursor);
++    const second = await searchAdmission(store, { limit: 1, cursor: first.nextCursor });
++    assert.ok(second.items[0].sequence > first.items[0].sequence);
++
++    const id = core.archiveRecordId;
++    const links = [];
++    let cursor;
++    for (const expected of [decision, registry]) {
++      const view = await getArchiveRecord(store, id, { limit: 1, cursor });
++      assert.deepEqual(view.links.items.map(link => link.revisionId), [expected.revisionId]);
++      const args = cursor ? ["--cursor", cursor] : [];
++      const report = JSON.parse(inspect("--archive-record", id, "--json", ...args));
++      assert.deepEqual(report.view.links, view.links);
++      links.push(...view.links.items);
++      cursor = report.view.links.nextCursor;
++      if (expected === decision) assert.ok(cursor);
++    }
++    assert.equal(cursor, null);
++    assert.deepEqual(links, (await getArchiveRecord(store, id)).links.items);
++  });
++}
+diff --git a/test/support/admission/r2-privacy.mjs b/test/support/admission/r2-privacy.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..455e81dabf17602e9a25c632fce03a694a712ee5
+--- /dev/null
++++ b/test/support/admission/r2-privacy.mjs
+@@ -0,0 +1,224 @@
++import assert from "node:assert/strict";
++import { spawnSync } from "node:child_process";
++import { mkdir, mkdtemp, rm } from "node:fs/promises";
++import { join } from "node:path";
++import { test } from "node:test";
++import { fileURLToPath } from "node:url";
++import { readAdmissionIntake } from "../../../dist/admission/intake.js";
++import { getArchiveRecord, searchAdmission } from "../../../dist/admission/views.js";
++import { canonicalIntakeRequest, intakeRequestDigest } from "../../../dist/intake/identity.js";
++import { projectIntake } from "../../../dist/intake/projection.js";
++import { createIntakePublication } from "../../../dist/intake/publication.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import {
++  inspectPrivateAdmissionCoverage, privateAdmissionEvidence,
++} from "../../../dist/persistence/admission-private.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import {
++  createArchiveService, readArchive, restoreArchive, writeArchiveDir,
++} from "../../../dist/persistence/export.js";
++import { claimIntake } from "../../../dist/persistence/intake-state.js";
++import { canonicalDigest } from "../../../dist/persistence/jcs.js";
++import { AT, RELEASE_AT, collections, decisionSet } from "./fixtures.mjs";
++
++const CLI = fileURLToPath(new URL("../../../dist/cli/inspect.js", import.meta.url));
++const ROOT = fileURLToPath(new URL("../../scratch/", import.meta.url));
++const SEALED = "SEALED_OBSERVATION_1d45";
++const RESTRICTED = "RESTRICTED_OBSERVATION_b409";
++const PUBLIC = "VISIBLE_OBSERVATION_7be1";
++const operationRef = "mixed-intake";
++const clock = () => AT;
++const request = {
++  path: "inputs", scannerVersion: "scanner-1", policyDigest: canonicalDigest("policy"),
++  embargo: { sealId: "observations", releaseAt: RELEASE_AT },
++};
++
++// Project once so even random revision IDs and the restricted observation's
++// entry stay fixed. Only the tail of the private gap list varies between runs.
++function seed() {
++  const files = Array.from({ length: 13 }, (_, i) => ({
++    path: `input-${i}.pkl`, size: i + 1, sha256: canonicalDigest(i),
++    findings: [], incomplete: [1, 2, 5, 6, 7, 8].includes(i),
++  }));
++  for (const [i, detail] of [[0, PUBLIC], [3, RESTRICTED], [4, SEALED]]) {
++    files[i].findings.push({ kind: "pickle-import", detail });
++  }
++  const projection = projectIntake({ ...request, operationRef, timestamp: AT, outcome: "observed", files },
++    { maxRecordBytes: 2400 });
++  assert.equal(projection.overflow, false);
++  const [restricted, sealed, ...gaps] = projection.publicRecords.splice(6);
++  assert.ok(restricted.finding.result.conclusion.includes(RESTRICTED));
++  assert.ok(sealed.finding.result.conclusion.includes(SEALED));
++  assert.equal(gaps.length, 4);
++  projection.sealed = [
++    { payload: restricted, releaseAt: "2099-01-01T00:00:00.000Z" },
++    ...[sealed, ...gaps].map(payload => ({ payload, releaseAt: RELEASE_AT })),
++  ];
++  return projection;
++}
++
++function succeeded(result) {
++  assert.equal(result.status, "succeeded", JSON.stringify(result.error));
++  return result;
++}
++
++async function publish(store, projection) {
++  const actor = { id: "inspector" };
++  const grant = { id: "inspect", actorId: actor.id, recordTypes: "*", actions: ["intake.run"] };
++  const identity = { actorId: actor.id, capabilityId: grant.id };
++  const requestDigest = intakeRequestDigest(canonicalIntakeRequest("intake.run", identity, request));
++  const owner = "privacy-worker";
++  const { lease } = await store.transact(async tx => {
++    await claimIntake(tx, { operationRef, requestDigest, at: AT });
++    return claimIntake.lease.acquire(tx, { operationRef, requestDigest, at: AT, owner });
++  });
++  const service = createIntakePublication({ store, clock, authorizer: createAuthorizer([grant]) });
++  return succeeded(await service.publish(actor, grant, {
++    ...request, operationRef, projection, owner, fence: lease.fence,
++  }));
++}
++
++async function exportPublic(store) {
++  const actor = { id: "archive-reader" };
++  const grant = { id: "export", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++  const service = createArchiveService({ store, clock, authorizer: createAuthorizer([grant]) });
++  return succeeded(await service.exportArchive(actor, grant));
++}
++
++function checkListing(page, decision, archive) {
++  assert.equal(page.nextCursor, null);
++  const item = page.items.find(row => row.revisionId === decision.revisionId);
++  assert.equal(item?.outcome, decision.disposition.outcome);
++  assert.ok(page.items.some(row => row.revisionId === archive.revisionId && row.subjectId === archive.archiveRecordId));
++  assert.ok(page.items.some(row => row.revisionId === archive.intake.intakeRevisionId));
++}
++
++function checkView(view, decision, archive) {
++  assert.equal(view?.revisionId, archive.revisionId);
++  assert.deepEqual(view.decision, { decisionRevisionId: decision.revisionId, outcome: decision.disposition.outcome });
++  assert.equal(view.intake.verified, true);
++}
++
++async function views(store, decision, archive) {
++  const page = await searchAdmission(store, { asOf: AT });
++  const view = await getArchiveRecord(store, archive.archiveRecordId, { asOf: AT });
++  checkListing(page, decision, archive);
++  checkView(view, decision, archive);
++  return { page, view };
++}
++
++function inspect(dir, ...args) {
++  // Run the real CLI at the same instant as the parent, including freshness.asOf.
++  const freeze = `import { mock } from "node:test"; mock.timers.enable({ apis: ["Date"], now: ${Date.parse(AT)} });`;
++  const result = spawnSync(process.execPath, [
++    "--import", "data:text/javascript," + encodeURIComponent(freeze), CLI, "--archive", dir, ...args, "--json",
++  ], { encoding: "utf8" });
++  assert.equal(result.status, 0, result.stderr);
++  assert.equal(result.stderr, "");
++  const report = JSON.parse(result.stdout);
++  assert.equal((report.view ?? report).freshness.asOf, AT);
++  return { report, output: result.stdout };
++}
++
++async function exercise(t, open, outcome, projection, count) {
++  const store = await open(t);
++  projection.sealed.length = 2 + count;
++  const publication = await publish(store, projection);
++  const [, first, disposition] = projection.publicRecords;
++  const facts = await store.transact(tx => readAdmissionIntake(tx, disposition.revisionId));
++  const intake = { intakeId: facts.intakeId, intakeRevisionId: facts.intakeRevisionId };
++  const run = { facts, intake, parts: [first, ...projection.continuations] };
++  const coverage = db => db.transact(tx => inspectPrivateAdmissionCoverage(tx, operationRef, facts.manifests));
++  const local = await coverage(store);
++  assert.equal(local.evidenceStatus, "verified");
++  assert.equal(local.sealedGaps.length, count);
++  assert.equal(local.sealedObservations.length, 2);
++
++  const { authorizer, core } = collections();
++  const options = { store, clock, authorizer };
++  const curate = createAdmissionCuration(options);
++  const ops = createAdmissionOperations(options);
++  const { policy, candidate, determination, decision, archives: [archive] } = decisionSet(outcome, { run });
++  const publicGaps = facts.findings.filter(f => f.incomplete).map(f => ({
++    findingId: f.findingId, findingRevisionId: f.revisionId, coverage: "incomplete",
++    clauseKey: "limited", statement: `Inspection of ${f.entryKey} was limited to available metadata.`,
++  }));
++  assert.equal(publicGaps.length, 2);
++  decision.disposition.core.incompleteCoverage = structuredClone(publicGaps);
++  const privateGaps = projection.sealed.slice(2).map(({ payload }, i) => ({
++    findingId: payload.findingId, findingRevisionId: payload.revisionId, coverage: "incomplete",
++    clauseKey: "limited", statement: `PRIVATE_REASON_9cf2_${i} inspection stopped at the scanner limit.`,
++  }));
++  const apply = async (method, { actor, grant }, record, extra = {}) =>
++    succeeded(await method(actor, grant, { operationRef: record.recordType, record, ...extra }));
++  const operations = [
++    publication,
++    await apply(curate.publishPolicy, core.decide, policy),
++    await apply(curate.submit, core.submit, candidate),
++    await apply(curate.determine, core.determine, determination),
++    await apply(ops.decide, core.decide, decision, { privateIncompleteCoverage: structuredClone(privateGaps) }),
++  ];
++  const evidence = db => db.transact(tx => privateAdmissionEvidence(tx, decision.revisionId));
++  const saved = await evidence(store);
++  assert.deepEqual(saved.privateIncompleteCoverage, privateGaps);
++  assert.deepEqual(saved.findings.map(f => [f.findingId, f.findingRevisionId]).sort(),
++    projection.sealed.map(({ payload: f }) => [f.findingId, f.revisionId]).sort());
++
++  const exported = await exportPublic(store);
++  const parsed = readArchive(exported.archive);
++  assert.ok(JSON.stringify(parsed).includes(PUBLIC));
++  const restored = await open(t);
++  const contents = await restoreArchive(restored, exported.archive);
++  assert.deepEqual(contents, parsed);
++  const imported = await coverage(restored);
++  assert.equal(imported.evidenceStatus, "unknown");
++  assert.equal(imported.incompleteCoverage, true);
++  assert.equal(await evidence(restored), null);
++  for (const db of [store, restored]) {
++    await db.read(async reader => {
++      const d = (await reader.revision(decision.revisionId)).record;
++      const a = (await reader.revision(archive.revisionId)).record;
++      assert.deepEqual(d.disposition.core.incompleteCoverage, publicGaps);
++      assert.deepEqual(a.incompleteCoverage, publicGaps);
++      assert.equal(a.coverage.kind, outcome === "partial" ? "partial" : "stated-scope");
++    });
++  }
++  const reexported = await exportPublic(restored);
++  assert.deepEqual(reexported, exported);
++  const original = await views(store, decision, archive);
++  const restoredViews = await views(restored, decision, archive);
++  assert.deepEqual(restoredViews, original);
++
++  await mkdir(ROOT, { recursive: true });
++  const dir = await mkdtemp(join(ROOT, "r2-privacy-"));
++  t.after(() => rm(dir, { recursive: true, force: true }));
++  await writeArchiveDir(dir, exported.archive, "records");
++  const listing = inspect(dir, "--admission");
++  const detail = inspect(dir, "--archive-record", archive.archiveRecordId);
++  checkListing(listing.report, decision, archive);
++  checkView(detail.report.view, decision, archive);
++
++  const outputs = { operations, exported, contents, reexported, original, restoredViews,
++    admission: listing.output, archiveRecord: detail.output };
++  const hidden = [SEALED, RESTRICTED, "PRIVATE_REASON_9cf2", "privateIncompleteCoverage",
++    ...projection.sealed.flatMap(({ payload }) => [payload.findingId, payload.revisionId])];
++  for (const [name, value] of Object.entries(outputs)) {
++    const text = JSON.stringify(value);
++    for (const token of hidden) assert.ok(!text.includes(token), `${name} exposed ${token}`);
++  }
++  return outputs;
++}
++
++export function register(open, label = open.name) {
++  for (const outcome of ["core", "partial"]) {
++    test(`${label} ${outcome} keeps mixed gap evidence private across restore, search and inspect`, async t => {
++      // Both stores timestamp their discovery indexes at write time.
++      t.mock.timers.enable({ apis: ["Date"], now: Date.parse(AT) });
++      const projection = seed();
++      const one = await exercise(t, open, outcome, structuredClone(projection), 1);
++      const four = await exercise(t, open, outcome, structuredClone(projection), 4);
++      assert.deepEqual(four, one);
++    });
++  }
++}
+diff --git a/test/support/admission/r2-prose.mjs b/test/support/admission/r2-prose.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..85995d0392f5cb11a1db79a263fdff888c79cad7
+--- /dev/null
++++ b/test/support/admission/r2-prose.mjs
+@@ -0,0 +1,177 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createIntakeRelease } from "../../../dist/intake/release.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { privateAdmissionEvidence, repeatsSealedText } from "../../../dist/persistence/admission-private.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService } from "../../../dist/persistence/export.js";
++import { claimIntake, intakeClaim } from "../../../dist/persistence/intake-state.js";
++import { dump } from "../persistence/conformance.mjs";
++import { AT, RELEASE_AT, collections, decisionSet, policy, publishIntake } from "./fixtures.mjs";
++
++const CANARY = "SEALED_CANARY_REPRO_941";
++const RESTRICTED = "RESTRICTED_CANARY_REPRO_275";
++const REF = "sealed-prose";
++
++function setup(store, config = collections()) {
++  const options = { store, authorizer: config.authorizer, clock: () => AT };
++  const services = { ...createAdmissionCuration(options), ...createAdmissionOperations(options) };
++  const invoke = (method, handle, record, operationRef) =>
++    services[method](handle.actor, handle.grant, { operationRef, record });
++
++  async function commit(method, handle, record, operationRef = method) {
++    const result = await invoke(method, handle, record, operationRef);
++    assert.equal(result.status, "succeeded", JSON.stringify(result));
++    assert.deepEqual(await store.read(async r => (await r.revision(record.revisionId)).record), record);
++    return result.receipt;
++  }
++
++  // dump holds every public revision, event and operation.
++  async function refuse(method, handle, record, run, operationRef = REF) {
++    const before = await store.read(dump);
++    const held = await run.readWithheld();
++    const result = await invoke(method, handle, record, operationRef);
++    assert.deepEqual(result, { status: "invalid", operationRef,
++      error: { code: "invalid-record", message: "Admission operation failed" } });
++    assert.deepEqual(await store.read(dump), before);
++    await store.read(async reader => {
++      assert.equal(await reader.operation(operationRef), null);
++      assert.equal(await intakeClaim(reader, operationRef), null);
++      assert.equal(await reader.revision(record.revisionId), null);
++      if (method === "decide") assert.equal(await privateAdmissionEvidence(reader, record.revisionId), null);
++    });
++    assert.deepEqual(await run.readWithheld(), held);
++  }
++  return { store, core: config.core, commit, refuse };
++}
++
++async function exported(store) {
++  const actor = { id: "archive-reader" };
++  const grant = { id: "prose-export", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++  const result = await createArchiveService({ store, authorizer: createAuthorizer([grant]), clock: () => AT })
++    .exportArchive(actor, grant);
++  assert.equal(result.status, "succeeded", JSON.stringify(result));
++  return JSON.stringify(result.archive);
++}
++
++/** The same cases against any isolated store factory: memory, PGlite or PostgreSQL. */
++export function register(open, label = open.name) {
++  for (const [kind, text] of [["sealed", CANARY], ["restricted", RESTRICTED]]) {
++    test(`${label} refuses a decision rationale that repeats a ${kind} Finding`, async t => {
++      const store = await open(t);
++      const s = setup(store);
++      const run = await publishIntake(store, { public: true, sealed: CANARY, restricted: RESTRICTED });
++      const { policy: p, candidate, decision } = decisionSet("declined", { run });
++      await s.commit("publishPolicy", s.core.decide, p);
++      await s.commit("submit", s.core.submit, candidate);
++      await s.refuse("decide", s.core.decide, { ...decision, rationale: `Declined because of ${text}.` }, run);
++      // The reference and the decision are free again once the text is gone.
++      await s.commit("decide", s.core.decide, decision, REF);
++      const archive = await exported(store);
++      for (const hidden of [CANARY, RESTRICTED]) assert.ok(!archive.includes(hidden));
++    });
++  }
++
++  test(`${label} accepts the same decision where no held Finding contains its text`, async t => {
++    const store = await open(t);
++    const s = setup(store);
++    const run = await publishIntake(store, { public: true, sealed: "Another observation", restricted: true });
++    const { policy: p, candidate, decision } = decisionSet("declined", { run });
++    await s.commit("publishPolicy", s.core.decide, p);
++    await s.commit("submit", s.core.submit, candidate);
++    await s.commit("decide", s.core.decide, { ...decision, rationale: `Declined because of ${CANARY}.` });
++  });
++
++  test(`${label} refuses curation text that repeats a held Finding until its release`, async t => {
++    const store = await open(t);
++    const s = setup(store);
++    const run = await publishIntake(store, { sealed: CANARY });
++    const set = decisionSet("core", { run });
++    const { core } = s;
++    // A policy names no intake, a determination names it only through its manifests.
++    await s.refuse("publishPolicy", core.decide, { ...set.policy, title: `Policy after ${CANARY}` }, run);
++    await s.commit("publishPolicy", core.decide, set.policy);
++    const candidate = { ...set.candidate, openQuestions: [`Is ${CANARY.toLowerCase()} relevant?`] };
++    await s.refuse("submit", core.submit, candidate, run);
++    const access = structuredClone(set.determination);
++    access.basis.statement = `Permission recorded beside "${CANARY}".`;
++    await s.refuse("determine", core.determine, access, run);
++    // The operation reference is as public as the record.
++    await s.refuse("determine", core.determine, set.determination, run, "ref:" + CANARY);
++
++    const release = createIntakeRelease({ store, authorizer: run.authorizer, clock: () => RELEASE_AT });
++    const released = await release.release(run.actor, run.grant, { operationRef: "release" });
++    assert.equal(released.status, "succeeded", JSON.stringify(released));
++    await s.commit("submit", core.submit, candidate, REF);
++    await s.commit("determine", core.determine, access);
++  });
++
++  test(`${label} compares a record that names an intake with that intake only`, async t => {
++    const store = await open(t);
++    const s = setup(store);
++    const held = await publishIntake(store, { sealed: CANARY });
++    const run = await publishIntake(store, { operationRef: "separate-intake" });
++    const set = decisionSet("core", { run });
++    await s.commit("publishPolicy", s.core.decide, policy());
++    await s.commit("submit", s.core.submit, { ...set.candidate, openQuestions: [CANARY] });
++    const access = structuredClone(set.determination);
++    access.basis.statement = `Permission recorded beside ${CANARY}.`;
++    await s.commit("determine", s.core.determine, access);
++    assert.equal((await held.readWithheld()).length, 1);
++  });
++
++  test(`${label} a swallowed prose refusal still aborts the transaction`, async t => {
++    const store = await open(t);
++    const run = await publishIntake(store, { sealed: CANARY });
++    const before = await store.read(dump);
++    const attempt = store.transact(async tx => {
++      await claimIntake(tx, { operationRef: "swallowed", requestDigest: "0".repeat(64), at: AT });
++      await assert.rejects(claimIntake.admission.checkTextAvailable(tx, [CANARY], [run.operationRef]));
++    });
++    await assert.rejects(attempt, error => error.code === "invalid-record" && !String(error.stack).includes(CANARY));
++    assert.deepEqual(await store.read(dump), before);
++    assert.equal(await store.read(reader => intakeClaim(reader, "swallowed")), null);
++  });
++}
++
++/** Text rules, independent of a store. Runs once. */
++export function registerMatching() {
++  const conclusion = detail => ({ note: detail });
++  const repeats = (text, payload) => repeatsSealedText([text])(payload);
++
++  test("sealed text matching ignores layout and catches excerpts and distinctive values", () => {
++    const long = "The loader opens a hidden network channel before reading weights, key tok-91af-77c2-e0";
++    for (const text of [
++      long, long.toUpperCase(), long.replaceAll(" ", "\n  "), long.replace("hidden", "hid\u200bden"),
++      "Reviewers saw that it opens a hidden network channel before reading.",
++      "See (tok-91af-77c2-e0).",
++    ]) assert.equal(repeats(text, conclusion(long)), true, text);
++    for (const text of ["The loader opens the archive before reading weights.", "A network channel.", "", "..."]) {
++      assert.equal(repeats(text, conclusion(long)), false, text);
++    }
++  });
++
++  test("short sealed text matches whole words only and blank text matches nothing", () => {
++    assert.equal(repeats("Imports os at load time.", conclusion("os")), true);
++    assert.equal(repeats("Those files are closed.", conclusion("os")), false);
++    for (const blank of ["", "  ", "--"]) assert.equal(repeats("Any -- text.", conclusion(blank)), false);
++  });
++
++  test("a sealed pickle import is protected in its readable form, fixed summaries are not", async t => {
++    const { createMemoryStore } = await import("../../../dist/persistence/memory-store.js");
++    const store = createMemoryStore();
++    t.after(() => store.close());
++    const detail = JSON.stringify({ opcode: "GLOBAL", module: "posix", name: "system" });
++    const nested = JSON.stringify({ member: "archive/data.pkl", detail });
++    for (const [i, sealed] of [detail, nested].entries()) {
++      const run = await publishIntake(store, { operationRef: "pickle-" + i, sealed, sealedGaps: 1 });
++      const [observation, gap] = run.findings.sealed;
++      assert.equal(repeats("It imports posix.system at load.", observation), true);
++      assert.equal(repeats(observation.finding.result.conclusion, observation), true);
++      assert.equal(repeats("A posix system.", observation), true);
++      assert.equal(repeats("The operating system is unknown.", observation), false);
++      assert.equal(repeats(gap.finding.result.conclusion, gap), false);
++    }
++  });
++}
+diff --git a/test/support/admission/r2-reassess.mjs b/test/support/admission/r2-reassess.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..57644283bb0a38e86ad67839dcd5faa4c7eb2c98
+--- /dev/null
++++ b/test/support/admission/r2-reassess.mjs
+@@ -0,0 +1,173 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { admissionHistory } from "../../../dist/persistence/admission-archive.js";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService, restoreArchive } from "../../../dist/persistence/export.js";
++import { canonicalDigest } from "../../../dist/persistence/jcs.js";
++import { AT, candidate, collections, decisionSet, id, openMemory, policy, reassessment, rev } from "./fixtures.mjs";
++
++const pin = record => ({ reassessmentId: record.reassessmentId, reassessmentRevisionId: record.revisionId });
++
++function citing(record, reassessmentPin) {
++  return { ...record, prior: { ...record.prior, reassessment: reassessmentPin } };
++}
++
++async function setup(store) {
++  const { core, authorizer } = collections();
++  const options = { store, authorizer, clock: () => AT };
++  const curation = createAdmissionCuration(options);
++  const ops = createAdmissionOperations(options);
++  const subjects = new Set();
++
++  async function snapshot() {
++    return store.read(async reader => {
++      const counts = await reader.counts();
++      return {
++        counts,
++        revisions: await reader.listRevisions(0, counts.revisions + 1),
++        events: await reader.listEvents(0, counts.events + 1),
++        operations: await reader.listOperations(0, counts.operations + 1),
++        heads: await Promise.all([...subjects].map(subject => reader.head(subject))),
++      };
++    });
++  }
++
++  async function commit(method, handle, record, subject) {
++    const operationRef = "commit:" + record.revisionId;
++    const result = await method(handle.actor, handle.grant, { operationRef, record });
++    assert.equal(result.status, "succeeded", JSON.stringify(result));
++    assert.deepEqual(result.receipt.revisions.map(row => row.revisionId), [record.revisionId]);
++    subjects.add(subject);
++    await store.read(async reader => {
++      assert.deepEqual((await reader.revision(record.revisionId)).record, record);
++      assert.equal((await reader.head(subject)).revisionId, record.revisionId);
++    });
++    return record;
++  }
++
++  async function refuse(record, code, label, method = ops.decide, handle = core.decide) {
++    const operationRef = "refused:" + label;
++    const before = await snapshot();
++    const result = await method(handle.actor, handle.grant, { operationRef, record });
++    assert.equal(result.error?.code, code, label + ": " + JSON.stringify(result));
++    assert.deepEqual(await snapshot(), before);
++    await store.read(async reader => {
++      assert.equal(await reader.operation(operationRef), null);
++      assert.equal(await reader.revision(record.revisionId), null);
++      assert.equal(await reader.head(record.decisionId), null);
++    });
++  }
++
++  async function exportContents() {
++    const actor = { id: "exporter" };
++    const grant = { id: "export", actorId: actor.id, recordTypes: "*", actions: ["archive.export"] };
++    const service = createArchiveService({ ...options, authorizer: createAuthorizer([grant]) });
++    const result = await service.exportArchive(actor, grant);
++    assert.equal(result.status, "succeeded", JSON.stringify(result.error));
++    return result.archive;
++  }
++
++  const published = policy();
++  await commit(curation.publishPolicy, core.decide, published, published.policyId);
++  return {
++    core, ops, published, refuse, exportContents,
++    submit: record => commit(curation.submit, core.submit, record, record.candidateId),
++    decide: record => commit(ops.decide, core.decide, record, record.decisionId),
++    reassess: record => commit(curation.reassess, core.submit, record, record.reassessmentId),
++  };
++}
++
++/** Open a reassessment for the first decline before the second takes its place. */
++async function history(s) {
++  const context = { policy: s.published, candidate: candidate({ withoutIntake: true }) };
++  await s.submit(context.candidate);
++  const first = await s.decide(decisionSet("declined", context).decision);
++  const old = await s.reassess(reassessment({ ...context, decision: first }));
++  const second = await s.decide(decisionSet("declined", { ...context, serial: 2, prior: first }).decision);
++  return { context, old, second };
++}
++
++// The archive verifier must refuse the sequence the earlier writer accepted.
++function checkForged(contents, accepted, stale) {
++  const { revisions, operations } = structuredClone(contents);
++  const row = revisions.find(r => r.revisionId === accepted.revisionId);
++  row.record = citing(accepted, stale);
++  row.sha256 = canonicalDigest(row.record);
++  const verify = admissionHistory(revisions);
++  for (const op of operations) {
++    const batch = revisions.filter(r => r.operationRef === op.operationRef);
++    if (op.operationRef === row.operationRef) {
++      assert.throws(() => verify(op, batch), { code: "archive-invalid" });
++      return;
++    }
++    verify(op, batch);
++  }
++  assert.fail("Missing decision operation");
++}
++
++/** Register the L2 regressions against any isolated store factory. */
++export function register(open, label = open.name) {
++  test(label + " L2 a reassessment of an earlier decision is refused and the ledger still exports", async t => {
++    const store = await open(t);
++    const s = await setup(store);
++    const { context, old, second } = await history(s);
++    await s.exportContents();
++    const third = decisionSet("declined", { ...context, serial: 3, prior: second }).decision;
++    await s.refuse(citing(third, pin(old)), "stale-revision", "stale-reassessment");
++    await s.exportContents();
++
++    const replacement = decisionSet("superseded",
++      { ...context, serial: 4, prior: second, replacement: "registry" }).decision;
++    await s.refuse(citing(replacement, pin(old)), "stale-revision", "stale-supersession");
++    const withdrawal = decisionSet("withdrawn", { ...context, serial: 5, prior: second }).decision;
++    await s.refuse(citing(withdrawal, pin(old)), "stale-revision", "stale-withdrawal", s.ops.withdraw, s.core.submit);
++    await s.exportContents();
++
++    // The refusal consumes nothing: the same decision without the stale pin is accepted.
++    await s.decide(third);
++    await s.exportContents();
++  });
++
++  test(label + " L2 a reassessment of the current prior is accepted, exported and restored", async t => {
++    const store = await open(t);
++    const s = await setup(store);
++    const { context, old, second } = await history(s);
++    const request = await s.reassess(reassessment({ ...context, serial: 2, decision: second }));
++    const third = citing(decisionSet("declined", { ...context, serial: 3, prior: second }).decision, pin(request));
++    // Even with a current request on file, the decision must cite that exact request.
++    await s.refuse(citing(third, pin(old)), "stale-revision", "stale-with-current-request");
++    await s.exportContents();
++    await s.decide(third);
++    const archive = await s.exportContents();
++    const copy = openMemory(t);
++    const contents = await restoreArchive(copy, archive);
++    await copy.read(async reader => {
++      assert.deepEqual((await reader.revision(third.revisionId)).record, third);
++      assert.deepEqual((await reader.revision(request.revisionId)).record, request);
++    });
++    checkForged(contents, third, pin(old));
++  });
++
++  test(label + " L2 a missing, mismatched or foreign reassessment is refused", async t => {
++    const store = await open(t);
++    const s = await setup(store);
++    const { context, old, second } = await history(s);
++    const request = await s.reassess(reassessment({ ...context, serial: 2, decision: second }));
++    const other = { policy: s.published, candidate: candidate({ withoutIntake: true, serial: 6 }), serial: 6 };
++    await s.submit(other.candidate);
++    const declined = await s.decide(decisionSet("declined", other).decision);
++    const foreign = await s.reassess(reassessment({ ...other, decision: declined }));
++    const third = decisionSet("declined", { ...context, serial: 3, prior: second }).decision;
++    for (const [name, cited] of [
++      ["missing", { reassessmentId: id("admission-reassessment", 999), reassessmentRevisionId: rev(999) }],
++      ["other-id", { ...pin(request), reassessmentId: old.reassessmentId }],
++      ["other-type", { ...pin(request), reassessmentRevisionId: second.revisionId }],
++      ["other-candidate", pin(foreign)],
++    ]) await s.refuse(citing(third, cited), "invalid-record", name);
++    await s.exportContents();
++    await s.decide(citing(third, pin(request)));
++    await s.exportContents();
++  });
++}
+diff --git a/test/support/admission/r2-recusal.mjs b/test/support/admission/r2-recusal.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..75542d780f73d7deb714a9cd235d89df1c93dceb
+--- /dev/null
++++ b/test/support/admission/r2-recusal.mjs
+@@ -0,0 +1,75 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { AT, candidate, collections, decisionSet, policy, review } from "./fixtures.mjs";
++
++export function register(open, label = open.name) {
++  test(label + " §41.16 cited review binds the deciding actor even with empty decision recusals", async t => {
++    const store = await open(t);
++    const { other, admission, grants } = collections();
++    function curator(actorId) {
++      const grant = { ...other.decide.grant, actorId, id: actorId + "-grant" };
++      grants.push(grant);
++      admission.collections[0].curators.push(actorId);
++      return { actor: { id: actorId }, grant };
++    }
++    const replacement = curator("replacement");
++    const alternate = curator("alternate");
++    const options = { store, authorizer: createAuthorizer(grants, admission), clock: () => AT };
++    const curation = createAdmissionCuration(options);
++    const ops = createAdmissionOperations(options);
++    async function commit(method, handle, operationRef, record) {
++      const result = await method(handle.actor, handle.grant, { operationRef, record });
++      assert.equal(result.status, "succeeded", JSON.stringify(result));
++      assert.deepEqual(result.receipt.revisions.map(row => row.revisionId), [record.revisionId]);
++    }
++
++    const context = {
++      collection: other, policy: policy({ collection: other }),
++      candidate: candidate({ collection: other, withoutIntake: true }),
++    };
++    await commit(curation.publishPolicy, other.decide, "policy", context.policy);
++    await commit(curation.submit, other.submit, "submit", context.candidate);
++    const { decision } = decisionSet("declined", context);
++    const advisory = review(context, { assessments: [] });
++    await commit(curation.review, other.decide, "advisory", advisory);
++    const assignment = review({ ...context, serial: 2 }, {
++      assessments: [], scope: decision.scope, reviewers: [{ actorId: replacement.actor.id }],
++      recordedBy: { actorId: replacement.actor.id, basis: "Collection charter." },
++      recusals: [{
++        actorId: other.curator, conflict: "Release contributor.", scope: decision.scope,
++        replacement: { kind: "designated", actorId: replacement.actor.id, process: "Collection charter." },
++      }],
++    });
++    await commit(curation.review, replacement, "assignment", assignment);
++    decision.reviews = [advisory, assignment].map(({ reviewId, revisionId }) => ({
++      reviewId, reviewRevisionId: revisionId,
++    }));
++    assert.deepEqual(decision.recusals, []);
++    const recordFor = ({ actor, grant }) => ({
++      ...decision, authority: { ...decision.authority, actorId: actor.id, capabilityId: grant.id },
++    });
++    const before = await store.read(reader => reader.counts());
++    for (const handle of [other.decide, alternate]) {
++      const operationRef = "refused-" + handle.actor.id;
++      const result = await ops.decide(handle.actor, handle.grant, { operationRef, record: recordFor(handle) });
++      assert.equal(result.error?.code, "denied", result.status);
++      await store.read(async reader => {
++        assert.deepEqual(await reader.counts(), before);
++        assert.equal(await reader.operation(operationRef), null);
++        assert.equal(await reader.revision(decision.revisionId), null);
++      });
++    }
++    const accepted = recordFor(replacement);
++    await commit(ops.decide, replacement, "designated", accepted);
++    await store.read(async reader => {
++      assert.deepEqual((await reader.revision(decision.revisionId)).record, accepted);
++      const after = await reader.counts();
++      assert.equal(after.events, before.events + 1);
++      assert.equal(after.operations, before.operations + 1);
++      assert.equal(after.revisions, before.revisions + 1);
++    });
++  });
++}
+diff --git a/test/support/admission/r2-retry.mjs b/test/support/admission/r2-retry.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9f01531f921ff51739f614dd5ef8602ec77a8c5
+--- /dev/null
++++ b/test/support/admission/r2-retry.mjs
+@@ -0,0 +1,102 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createAdmissionCuration } from "../../../dist/persistence/admission-curation.js";
++import { createAdmissionOperations } from "../../../dist/persistence/admission-operations.js";
++import { createAuthorizer } from "../../../dist/persistence/authz.js";
++import { createArchiveService } from "../../../dist/persistence/export.js";
++import { intakeClaim } from "../../../dist/persistence/intake-state.js";
++import { AT, candidate, collections, decisionSet, determination, policy, publishIntake, rev } from "./fixtures.mjs";
++
++function succeeded(result) {
++  assert.equal(result.status, "succeeded", JSON.stringify(result));
++  return result;
++}
++
++function conflict(result) {
++  assert.equal(result.status, "conflict", JSON.stringify(result));
++  assert.equal(result.error.code, "operation-ref-reused");
++}
++
++async function setup(t, open, sealedGaps) {
++  const original = await open(t);
++  const { core, grants, admission } = collections();
++  const actor = { id: "archivist" };
++  const grant = { id: "archive", actorId: actor.id, recordTypes: "*", actions: ["archive.export", "archive.import"] };
++  const alternate = { ...core.decide.grant, id: "alternate-grant" };
++  const authorizer = createAuthorizer([...grants, grant, alternate], admission);
++  const options = store => ({ store, authorizer, clock: () => AT });
++  const api = store => ({ ...createAdmissionCuration(options(store)), ...createAdmissionOperations(options(store)) });
++  const source = api(original);
++  const run = await publishIntake(original, { sealedGaps });
++  const published = policy();
++  const submitted = candidate({ run });
++  const access = determination({ run });
++  const { decision } = decisionSet("core", { run, policy: published, candidate: submitted, determination: access });
++  const entries = [];
++  async function commit(method, handle, record, extra = {}) {
++    const request = { operationRef: "retry-" + method, record, ...extra };
++    const call = (service, changes = {}, capability = handle.grant) =>
++      service[method](handle.actor, capability, structuredClone({ ...request, ...changes }));
++    const first = succeeded(await call(source));
++    assert.equal(first.replayed, false);
++    const replay = { ...first, replayed: true };
++    assert.deepEqual(await call(source), replay);
++    entries.push({ call, request, replay });
++  }
++  await commit("publishPolicy", core.decide, published);
++  await commit("submit", core.submit, submitted);
++  await commit("determine", core.determine, access);
++  const coverage = (await run.readWithheld()).filter(f => f.concern === "incomplete-coverage")
++    .map(({ findingId, findingRevisionId }) => ({
++      findingId, findingRevisionId, clauseKey: "limited", coverage: "incomplete", statement: "Private exception.",
++    }));
++  assert.equal(coverage.length, sealedGaps);
++  await commit("decide", core.decide, decision, sealedGaps ? { privateIncompleteCoverage: coverage } : {});
++  assert.equal(entries.at(-1).replay.receipt.revisions.length, 2);
++
++  const { archive } = succeeded(await createArchiveService(options(original)).exportArchive(actor, grant));
++  const restored = await open(t);
++  const { counts } = succeeded(await createArchiveService(options(restored)).importArchive(actor, grant, archive));
++  async function unchanged() {
++    await restored.read(async reader => {
++      assert.deepEqual(await reader.counts(), { ...counts });
++      for (const { request } of entries) assert.equal(await intakeClaim(reader, request.operationRef), null);
++    });
++  }
++  await unchanged();
++  return { entries, source, target: api(restored), alternate, unchanged };
++}
++
++export function register(open, label = open.name) {
++  test(label + " restored public admission retries return the complete original receipts", async t => {
++    const { entries, target, alternate, unchanged } = await setup(t, open, 0);
++    for (const { call, request, replay } of entries) {
++      assert.deepEqual(await call(target), replay, request.operationRef);
++      conflict(await call(target, { record: { ...request.record, revisionId: rev(999) } }));
++    }
++    const [publication] = entries;
++    conflict(await publication.call(target, {}, alternate));
++    conflict(await publication.call(target, { record: { ...publication.request.record, title: "Changed policy" } }));
++    const decision = entries.at(-1);
++    conflict(await publication.call({ ...target, publishPolicy: target.review }));
++    assert.deepEqual(await decision.call(target, { privateIncompleteCoverage: [] }), decision.replay);
++    conflict(await decision.call(target, { extra: true }));
++    assert.deepEqual(await decision.call(target), decision.replay);
++    await unchanged();
++  });
++
++  test(label + " restored admission cannot verify private coverage", async t => {
++    const { entries, source, target, unchanged } = await setup(t, open, 1);
++    const { call, request } = entries.at(-1);
++    const changed = [{ ...request.privateIncompleteCoverage[0], statement: "Changed private exception." }];
++    conflict(await call(source, { privateIncompleteCoverage: changed }));
++    for (const privateIncompleteCoverage of [request.privateIncompleteCoverage, changed]) {
++      const result = await call(target, { privateIncompleteCoverage });
++      assert.equal(result.status, "partial", JSON.stringify(result));
++      assert.equal(result.error.code, "incomplete");
++      assert.ok(!JSON.stringify(result).includes(privateIncompleteCoverage[0].statement));
++    }
++    conflict(await call(target, { record: { ...request.record, rationale: "Changed public rationale." } }));
++    await unchanged();
++  });
++}
+diff --git a/test/support/admission/r2-types/consumer.mts b/test/support/admission/r2-types/consumer.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..133bae206fbb1d26a4255d4c607f3d39ffe5daa7
+--- /dev/null
++++ b/test/support/admission/r2-types/consumer.mts
+@@ -0,0 +1,41 @@
++import {
++  discover, type AdmissionOperations, type AdmissionRecord, type AdmissionRecordType,
++  type OperationReceipt, type RecordType, type RevisionRef, type StoreReader,
++  type StoreTransaction, type WriteRequest,
++} from "../../../../dist/persistence/index.js";
++
++type Expected = RecordType | "admission-policy" | "archive-candidate" | "admission-assessment"
++  | "admission-review" | "admission-decision" | "access-determination"
++  | "admission-reassessment" | "core-archive-record" | "registry-archive-record";
++
++declare const reader: StoreReader;
++declare const expected: Expected;
++declare const result: Awaited<ReturnType<AdmissionOperations["decide"]>>;
++
++if (result.status === "succeeded") {
++  const revision = result.receipt.revisions[0];
++  if (revision.recordType === "admission-decision") revision.revisionId;
++  const receipt: OperationReceipt = result.receipt;
++  const ref: RevisionRef = receipt.revisions[0];
++  const kind: Expected = ref.recordType;
++  const allowed: typeof revision.recordType = expected;
++}
++
++const page = await discover(reader, { kind: "type", recordType: "admission-decision" });
++for (const row of page.items) {
++  if ("record" in row) {
++    const allowed: typeof row.recordType = expected;
++    const kind: Expected = row.recordType;
++    if (row.recordType === "admission-decision") {
++      const record: AdmissionRecord = row.record;
++    }
++  }
++}
++
++type Assert<T extends true> = T;
++type AppendRow = Parameters<StoreTransaction["appendRevisions"]>[0][number];
++type PublicApi = typeof import("../../../../dist/persistence/index.js");
++type ClosedWrites = Assert<Extract<WriteRequest["records"][number]["recordType"], AdmissionRecordType> extends never ? true : false>;
++type ClosedAppends = Assert<Extract<AppendRow["record"]["recordType"], AdmissionRecordType> extends never ? true : false>;
++type PrivateHelper = Assert<"appendAdmissionRecords" extends keyof PublicApi ? false : true>;
++type ClosedTags = Assert<Extract<AppendRow["recordType"], AdmissionRecordType> extends never ? true : false>;
