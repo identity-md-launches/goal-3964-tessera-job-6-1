@@ -1,0 +1,47 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "major": 18,
+  "observedSqlVersion": "PostgreSQL 18.7 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "node": "24.21.0",
+  "npm": "11.19.0",
+  "distribution": {
+    "package": "@embedded-postgres/linux-x64@18.7.0-beta.19",
+    "verifiedIntegrity": "sha512-AtioykrKVZ5N+LNJWnxt1GW3p7yol7/s5nfcvnIpYR6jlCk+c3hHyHgc2c4tK5yeXC/+0uS1Wt53giu22C2yOA=="
+  },
+  "commands": [
+    "node work/rebuild.mjs",
+    "git -C test/scratch/frozen rev-parse HEAD HEAD^{tree} HEAD^ HEAD^^{tree}",
+    "node work/compose.mjs",
+    "cd test/scratch/frozen",
+    "npm run install:offline",
+    "npm run build",
+    "SELECT version()",
+    "node --test test/postgres/admission.test.mjs",
+    "SELECT version()",
+    "npm run test:postgres"
+  ],
+  "setupCommands": [
+    "node package/scripts/hydrate-symlinks.js",
+    "initdb -D \"$data\" -U postgres --pwfile=pw -A scram-sha-256 --locale=C -E UTF8",
+    "pg_ctl -D \"$data\" -l \"$log\" -o \"-h 127.0.0.1 -p $port -c unix_socket_directories=''\" -w start",
+    "pg_ctl -D \"$data\" -m fast -w stop"
+  ],
+  "setup": "Verified npm registry SHA-512 before extraction. In test/scratch, hydrated libraries once and initialized, started and stopped a separate cluster for each suite. Both SELECT version() results matched. One shell ran the tests in frozen with TMPDIR=../tmp and TESSERA_PG_URL set to each loopback server in turn. All listed commands exited 0.",
+  "admissionPassed": 102,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "overall": {
+    "passed": 250,
+    "failed": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "twoClientRace": {
+    "passed": true,
+    "source": "test/postgres/admission.test.mjs",
+    "differentDecisionIds": "For both declined and Core, one decision committed and the waiter conflicted. No losing writes remained.",
+    "identicalRequest": "One commit and one replay with the same receipt. Changed input conflicted."
+  },
+  "scope": "Local run. Overall includes the admission rerun and all backends exercised by the prescribed test:postgres runner."
+}
