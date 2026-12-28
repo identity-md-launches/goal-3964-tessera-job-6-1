@@ -1,0 +1,207 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "baseTree": "35bcdf9966b84b0db7e899870f8592387299f377",
+  "major": 17,
+  "sqlVersion": "PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "serverVersion": "17.12",
+  "serverVersionNum": 170012,
+  "node": "v24.21.0",
+  "npm": "11.19.0",
+  "dependencies": "Frozen vendor/npm via npm ci --offline",
+  "postgres": {
+    "distribution": "@embedded-postgres/linux-x64@17.12.0-beta.19",
+    "tarball": "https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-17.12.0-beta.19.tgz",
+    "verifiedIntegrity": "sha512-8N6O9R9fadbb8Fnab2DUwhjVr4zKck8+Z1kTuEKiMdPvlzySv1vVNZLCttsv3ErkIkDwvHq0eWBNi9kAmfrPcw==",
+    "transport": "Loopback TCP, fresh disposable clusters in test/scratch (pgdata for standalone admission, pgfull for the full rerun). TESSERA_PG_URL set for both live runs."
+  },
+  "commands": [
+    "node work/compose.mjs",
+    "node work/rebuild.mjs",
+    "git -C test/scratch/frozen rev-parse HEAD HEAD^{tree} HEAD^ HEAD^^{tree}",
+    "cd test/scratch/frozen",
+    "export npm_config_cache=\"$PWD/../npm-cache\"",
+    "npm run install:offline",
+    "npm run build",
+    "cd ..",
+    "curl -fsSL https://registry.npmjs.org/@embedded-postgres%2flinux-x64/17.12.0-beta.19 -o pg.json",
+    "curl -fsSL https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-17.12.0-beta.19.tgz -o pg.tgz",
+    "node -e \"require('assert').equal('sha512-'+require('crypto').createHash('sha512').update(require('fs').readFileSync('pg.tgz')).digest('base64'),require('./pg.json').dist.integrity)\"",
+    "tar xzf pg.tgz",
+    "(cd package/native/lib; for f in libpq.so.5.17 libicu*.so.60.2; do ln -s \"$f\" \"${f%.*}\"; done)",
+    "export LD_LIBRARY_PATH=$PWD/package/native/lib",
+    "package/native/bin/initdb -D pgdata -U postgres -A trust --no-locale -E UTF8",
+    "package/native/bin/pg_ctl -D pgdata -l \"$PWD/server.log\" -o \"-h 127.0.0.1 -p 54717 -c unix_socket_directories=''\" -w start",
+    "cd frozen",
+    "export TESSERA_PG_URL=postgresql://postgres@127.0.0.1:54717/postgres",
+    "SELECT version(), current_setting('server_version') AS server_version, current_setting('server_version_num')::int AS num",
+    "unset LD_LIBRARY_PATH",
+    "node --test test/postgres/admission.test.mjs",
+    "npm run test:postgres",
+    "cd ..",
+    "export LD_LIBRARY_PATH=$PWD/package/native/lib",
+    "package/native/bin/initdb -D pgfull -U postgres -A trust --no-locale -E UTF8",
+    "package/native/bin/pg_ctl -D pgfull -l \"$PWD/fullserver.log\" -o \"-h 127.0.0.1 -p 54718 -c unix_socket_directories=''\" -w start",
+    "unset LD_LIBRARY_PATH",
+    "cd frozen",
+    "export TESSERA_PG_URL=postgresql://postgres@127.0.0.1:54718/postgres",
+    "SELECT version(), current_setting('server_version') AS server_version, current_setting('server_version_num')::int AS num",
+    "npm run test:postgres",
+    "git status --short",
+    "cd ..",
+    "LD_LIBRARY_PATH=$PWD/package/native/lib package/native/bin/pg_ctl -D pgfull -m fast -w stop"
+  ],
+  "pins": {
+    "job6": "3a046f3e94b17fdabca11180d2457cbc52837a8b",
+    "initialOverlay": "8a55a16a0813266f0831651023d6a5e122908c4a",
+    "composedTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+    "bundleTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+    "patchTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7"
+  },
+  "admissionPassed": 74,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "admission": {
+    "tests": 74,
+    "suites": 4,
+    "passed": 74,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0,
+    "durationMs": 61973.992269
+  },
+  "groupPasses": {
+    "outcomes": 23,
+    "history": 9,
+    "atomicity": 30,
+    "privacy": 3
+  },
+  "additionalLiveCases": 9,
+  "contention": "The observer saw one holder and one waiter for ExclusiveLock on tessera_lock in pg_locks. Different decision IDs conflicted for declined and Core winners. Identical requests replayed. A queued Core decision respected both denial and restriction.",
+  "overallPassed": 222,
+  "overallFailed": 0,
+  "overallSkipped": 0,
+  "overall": {
+    "tests": 222,
+    "suites": 4,
+    "passed": 222,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0,
+    "durationMs": 393136.809033
+  },
+  "failures": [],
+  "interruptedAttempt": {
+    "command": "npm run test:postgres",
+    "exitCode": 1,
+    "tests": 213,
+    "suites": 4,
+    "passed": 55,
+    "failed": 158,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0,
+    "durationMs": 111530.913625,
+    "error": "All failures were ECONNREFUSED at 127.0.0.1:54717. The first full run used a separate shell that could not reach the standalone cluster. Repeated the full command with a fresh server in the same shell on port 54718.",
+    "failureCountsByFileAndLineColumn": {
+      "test/intake-adapters.test.mjs": {
+        "276:3": 1
+      },
+      "test/intake-large.test.mjs": {
+        "44:1": 1,
+        "116:1": 1,
+        "245:4": 2,
+        "290:37": 2
+      },
+      "test/intake-privacy.test.mjs": {
+        "179:3": 1
+      },
+      "test/intake-private.test.mjs": {
+        "75:31": 10
+      },
+      "test/support/admission/outcomes.mjs": {
+        "131:3": 1,
+        "138:3": 1,
+        "152:5": 2,
+        "165:3": 1,
+        "177:3": 1,
+        "184:3": 1,
+        "193:3": 1,
+        "200:3": 1,
+        "209:5": 2,
+        "221:3": 1,
+        "228:5": 2,
+        "238:3": 1,
+        "245:3": 1,
+        "249:3": 1,
+        "258:3": 1,
+        "265:3": 1,
+        "281:5": 2,
+        "290:5": 2
+      },
+      "test/support/admission/history.mjs": {
+        "87:3": 1,
+        "107:3": 1,
+        "127:3": 1,
+        "151:3": 1,
+        "181:3": 1,
+        "211:3": 1,
+        "239:5": 2,
+        "292:3": 1
+      },
+      "test/support/admission/atomicity.mjs": {
+        "227:3": 1,
+        "233:5": 5,
+        "273:5": 5,
+        "292:5": 5,
+        "308:3": 1,
+        "320:3": 1,
+        "342:5": 3,
+        "378:3": 1,
+        "398:3": 1,
+        "428:3": 1,
+        "459:7": 4,
+        "510:3": 1,
+        "537:3": 1
+      },
+      "test/support/admission/privacy.mjs": {
+        "68:3": 1,
+        "105:3": 1,
+        "119:3": 1
+      },
+      "test/postgres/admission.test.mjs": {
+        "135:3": 2,
+        "175:1": 1,
+        "192:3": 2,
+        "210:1": 1,
+        "243:1": 1,
+        "278:3": 2
+      },
+      "test/postgres/concurrency.test.mjs": {
+        "38:1": 1,
+        "72:1": 1,
+        "101:1": 1,
+        "152:1": 1
+      },
+      "test/postgres/conformance.test.mjs": {
+        "12:43": 55,
+        "24:1": 1
+      },
+      "test/postgres/inbound.test.mjs": {
+        "41:3": 3
+      },
+      "test/postgres/silent.test.mjs": {
+        "103:1": 1,
+        "126:1": 1,
+        "144:1": 1
+      }
+    }
+  },
+  "limitations": [
+    "Overall counts include the admission rerun and the bundled intake tests across adapters. Standalone admission counts are exclusively live PostgreSQL 17.12.",
+    "Local verification only. The package needed local libpq and ICU soname links after the initial initdb --version probe reported missing libpq.so.5."
+  ]
+}
