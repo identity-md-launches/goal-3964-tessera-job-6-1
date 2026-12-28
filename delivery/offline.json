@@ -1,0 +1,128 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "baseTree": "35bcdf9966b84b0db7e899870f8592387299f377",
+  "ref": "refs/heads/tessera-job-6.1-frozen",
+  "bundleTree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "patchTree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "hashes": {
+    "delivery/freeze.json": "b115e62a65ab2b4e4e84e4b7f0ae73b7bf3a2cdd8463f398ee5284b9d80e6396",
+    "delivery/tessera-job-6.1.bundle": "3ee8697da62a022aad484da4ca2cf5fe4863b70ec0b2770bd25e5dfa9e7a6a6e",
+    "delivery/tessera-job-6.1.patch": "bc23673751f024d9db415b24245e5747962da05b30e62e3f42f27a58dcf111ee",
+    "work/rebuild.mjs": "dda4ebbe22162d2ac7079c4bf34783dc0a13e42e7698d092a6ec09482c62e5cb"
+  },
+  "hashAlgorithm": "SHA-256",
+  "pins": {
+    "job6Commit": "3a046f3e94b17fdabca11180d2457cbc52837a8b",
+    "job6Tree": "fb569a97f82672c5e62fde54b9aedd2c3f29db1c",
+    "overlayTree": "8a55a16a0813266f0831651023d6a5e122908c4a",
+    "composedTree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e"
+  },
+  "message": "Finish Archive Admission",
+  "trailers": [],
+  "parents": [
+    "041155b02966ef9fd45548c729a893211d680340"
+  ],
+  "commitsAboveBase": 1,
+  "cleanAfterCheck": true,
+  "runtime": {
+    "node": "24.21.0",
+    "npm": "11.19.0",
+    "dependencies": "vendor/npm",
+    "TMPDIR": "/proc/$$/cwd/t (parent shell in test/scratch, checks in subshells)"
+  },
+  "commands": [
+    "sha256sum -c delivery/SHA256SUMS",
+    "node work/rebuild.mjs",
+    "node work/compose.mjs",
+    "git -C test/scratch/patch-base rev-parse HEAD HEAD^{tree}",
+    "git -C test/scratch/patch-base write-tree",
+    "cd test/scratch/frozen && git bundle verify ../../../delivery/tessera-job-6.1.bundle",
+    "cd test/scratch/frozen && git log -1 --format='%H %T %P%n%B'",
+    "cd test/scratch/frozen && git log -1 --format=%B | git interpret-trailers --parse",
+    "cd test/scratch/frozen && git rev-list --count HEAD^..HEAD",
+    "cd test/scratch/frozen && git diff --check HEAD^ HEAD",
+    "cd test/scratch && npm install --cache \"$PWD/cache\" --prefix \"$PWD/runtime\" --ignore-scripts --no-audit --no-fund node-linux-x64@24.21.0 npm@11.19.0",
+    "cd test/scratch && git clone -q --no-local --no-checkout frozen baseline && git -C baseline checkout --detach 041155b02966ef9fd45548c729a893211d680340",
+    "cd test/scratch && git clone -q --no-local frozen admission",
+    "cd test/scratch && mkdir -p t && export PATH=\"$PWD/runtime/node_modules/.bin:$PATH\" npm_config_cache=\"$PWD/cache\" TMPDIR=\"/proc/$$/cwd/t\" && node -v && npm -v",
+    "(cd frozen && npm run check)",
+    "(cd admission && npm run check -- test/admission-*.test.mjs)",
+    "(cd baseline && npm run check -- test/pg-client-socket.test.mjs)",
+    "(cd frozen && npm run check)",
+    "(cd baseline && npm run check -- test/pg-client-socket.test.mjs)",
+    "git -C test/scratch/frozen diff --exit-code HEAD^ HEAD -- test/pg-client-socket.test.mjs",
+    "git -C test/scratch/frozen status --porcelain"
+  ],
+  "total": 2303,
+  "passed": 2303,
+  "failed": 0,
+  "skipped": 0,
+  "cancelled": 0,
+  "todo": 0,
+  "admissionTotal": 334,
+  "admissionPassed": 334,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "admissionCancelled": 0,
+  "admissionTodo": 0,
+  "admissionFiles": 27,
+  "suiteFiles": 99,
+  "exit": 0,
+  "failures": [],
+  "admissionExit": 0,
+  "commandExits": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0
+  ],
+  "initialSandboxRun": {
+    "total": 2303,
+    "passed": 2302,
+    "failed": 1,
+    "skipped": 0,
+    "exit": 1,
+    "failures": [
+      {
+        "location": "test/pg-client-socket.test.mjs:78:1",
+        "test": "pg client on the real driver: a silent active statement ends at the lease deadline",
+        "code": "EPERM",
+        "failsOnBase": true
+      }
+    ],
+    "baseFileRerun": {
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "exit": 1
+    }
+  },
+  "baseFileWithSocketAllowed": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "exit": 0
+  },
+  "method": "Top-level results are from the complete frozen rerun with local Unix socket listening allowed. Both full checks used the offline network guard and vendored install. The initial sandbox denied listen at test/pg-client-socket.test.mjs:70:12 on both commits. The file is unchanged. Admission counts were cross-checked against a separate run of test/admission-*.test.mjs on the same commit. Counts are never added across runs."
+}
