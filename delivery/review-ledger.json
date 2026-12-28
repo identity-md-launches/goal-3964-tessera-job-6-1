@@ -1,0 +1,182 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "nonAuthor": true,
+  "authorship": "I wrote no product or test file for this goal and did not integrate or freeze the product. My only code was disposable review scaffolding outside the frozen checkout.",
+  "scope": "Whole frozen diff against its parent, covering schema and canonical rules, grants and service handlers, current state, verified intake and coverage, public and private persistence, both adapters, archive history and restore, discovery, CLI, test registration and regression coverage. Prior statuses refer to the exact reported scenarios.",
+  "checks": [
+    {
+      "command": "node work/compose.mjs",
+      "exitCode": 0,
+      "result": "Verified the base commit and tree 35bcdf9966b84b0db7e899870f8592387299f377, Job 6 commit 3a046f3e94b17fdabca11180d2457cbc52837a8b and tree fb569a97f82672c5e62fde54b9aedd2c3f29db1c. Initial overlay 8a55a16a0813266f0831651023d6a5e122908c4a. Composition matches the freeze."
+    },
+    {
+      "command": "node work/rebuild.mjs",
+      "exitCode": 0,
+      "result": "SHA256SUMS passed. Detached bundle checkout and patch applied to a separate base both produced 0cf85c386d122a898e7d742ce9324fd3b07abb8e. Subsequent checks run from test/scratch/frozen."
+    },
+    {
+      "command": "git bundle verify ../../../delivery/tessera-job-6.1.bundle && git log -1 --format='%H %T %P %B' && git diff --stat HEAD^ HEAD && git diff --check HEAD^ HEAD",
+      "exitCode": 0,
+      "result": "Verified bundle prerequisite and sole parent. Message Finish Archive Admission has no trailers. 76 files, 13115 insertions, 108 deletions. No old test edited. No whitespace errors."
+    },
+    {
+      "command": "npm run install:offline && npm run build",
+      "exitCode": 0,
+      "result": "Node 24.21.0 and npm 11.19.0. Offline install and TypeScript build succeeded."
+    },
+    {
+      "command": "node --test --test-concurrency=2 test/admission-*.test.mjs",
+      "exitCode": 0,
+      "result": "Supplied focused suites passed, including authorization, expired grants, foreign collection, stale heads, mixed gaps, private evidence, failure injection, current access and the §41 cases.",
+      "pass": 334,
+      "fail": 0,
+      "skip": 0
+    },
+    {
+      "command": "node --test ../prior.mjs",
+      "exitCode": 0,
+      "result": "Four grouped checks per adapter covering L1–L5 and V1–V3. Used independently written service calls with the frozen fixtures. Each source was memory or PGlite. Restore used a fresh memory destination.",
+      "pass": 8,
+      "fail": 0,
+      "skip": 0
+    },
+    {
+      "command": "node_modules/.bin/tsc --ignoreConfig --strict --skipLibCheck --noEmit --target es2024 --module nodenext ../consumer.mts",
+      "exitCode": 0,
+      "result": "L6 receipt and discover comparisons compiled against emitted declarations."
+    },
+    {
+      "command": "node --test ../transaction.mjs",
+      "exitCode": 0,
+      "result": "Each adapter staged a dual decision and three revisions before a forced precommit throw. Counts stayed unchanged. Retrying the same reference with a thrown reply after durable commit recovered the original receipt. Three competing reconsiderations of that prior yielded one success and two conflicts. Net changes were four revisions, four events and two operations. Export passed.",
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    {
+      "command": "node --test ../audit.mjs",
+      "exitCode": 1,
+      "result": "Expected-behavior checks. Four failures per adapter at audit.mjs lines 80, 110, 125 and 140, respectively R2-L1 through R2-L4. The cited review check passed before the uncited variant failed. The cross-intake and justification checks confirmed the exported text and restored revision before asserting refusal.",
+      "pass": 6,
+      "fail": 8,
+      "skip": 0
+    },
+    {
+      "command": "node_modules/.bin/tsc --ignoreConfig --strict --skipLibCheck --noEmit --target es2024 --module nodenext ../reader.mts",
+      "exitCode": 2,
+      "result": "TS2367 at reader.mts lines 3–6 for revision, head, listRevisions and parsed archive rows. See R2-L5."
+    }
+  ],
+  "prior": [
+    {
+      "id": "L1",
+      "status": "fixed",
+      "evidence": "Authorized entries allowance for all 13 files followed by an unlinked complete-intake denial over the same parts now conflicts. A linked entries denial succeeds and the original allowance then conflicts on Core decide. The supplied access suite also checks the reverse encoding, restrictions and views."
+    },
+    {
+      "id": "L2",
+      "status": "fixed",
+      "evidence": "After decline A, reassessment of A and decline B, a third decline naming B but citing the reassessment of A returns stale-revision. Export still succeeds."
+    },
+    {
+      "id": "L3",
+      "status": "fixed",
+      "evidence": "With sealed and restricted Findings present, using the restricted revisionId as a determination revision returns invalid. The normal determination succeeds and the held ID is absent from export."
+    },
+    {
+      "id": "L4",
+      "status": "fixed",
+      "evidence": "The recused curator is denied when the decision cites the replacement review with empty decision recusals. The designated curator succeeds. Omitting the review remains possible, tracked separately in R2-L1."
+    },
+    {
+      "id": "L5",
+      "status": "fixed",
+      "evidence": "After a multipart Core export, inspect --archive <dir> --admission --type admission-decision --limit 1 prints the decision revision and no absence message."
+    },
+    {
+      "id": "L6",
+      "status": "fixed",
+      "evidence": "A strict consumer compares a successful decide receipt revision and a discover type-query row narrowed by record against admission-decision without diagnostics. See R2-L5 for other read APIs."
+    },
+    {
+      "id": "V1",
+      "status": "fixed",
+      "evidence": "A decline copying SEALED_CANARY_REPRO_941 from its own intake returns invalid. Clean rationale succeeds and the exported archive excludes the canary. See R2-L2 and R2-L4 for distinct sources of private text."
+    },
+    {
+      "id": "V2",
+      "status": "fixed",
+      "evidence": "After export and authorized import, identical publishPolicy and public Core decide calls both return the complete original result with replayed true. R2-L3 concerns a changed private request."
+    },
+    {
+      "id": "V3",
+      "status": "fixed",
+      "evidence": "On the source and restored store, searchAdmission with recordType admission-decision and limit 1 returns the actual revision and a null nextCursor. CLI agrees."
+    }
+  ],
+  "findings": [
+    {
+      "id": "R2-L1",
+      "severity": "high",
+      "title": "Omitting the review lets a recused curator decide",
+      "file": "src/persistence/admission-operations.ts",
+      "line": 50,
+      "reproduction": "Give A and B decide grants in the same non-Core collection. Publish a policy and submit a candidate without intake. B records a review recusing A and designating B for the exact decision scope, candidate revision and policy. A submits a decline with no decision recusals. With the review pin the result is denied. Remove that one pin, retaining the same operation reference, actor and decision. The decline and export succeed.",
+      "impact": "checkDecisionAssignments follows only caller-selected reviews. A recorded replacement can be ignored without any intervening change of assignment.",
+      "recommendedDisposition": "Block release. Resolve applicable assignments from the transaction snapshot independently of citations, and require an explicit change before admitting a recused actor. Cover omission and unrelated scopes in writer and history checks."
+    },
+    {
+      "id": "R2-L2",
+      "severity": "high",
+      "title": "Public rationale can repeat a sealed detail from a different intake",
+      "file": "src/persistence/admission-curation.ts",
+      "line": 122,
+      "reproduction": "Submit a candidate on a clean multipart intake A. Publish a second intake B in the same store using operationRef other-run and sealed detail SEALED_CANARY_REPRO_941. Decide declined on A with that exact detail as rationale. Export and import both succeed. The archive contains the canary and the restored decision revision has that rationale. The search summary omits rationale.",
+      "impact": "The prose check narrows its held seals to the named intake. A writer who already knows the detail can publish it in immutable history even though the same wording is rejected on B.",
+      "recommendedDisposition": "Block release. Check public wording across held material in the store, including unrelated intakes, or enforce an equivalent reviewed publication boundary. Assert refusal and unchanged counts on both adapters."
+    },
+    {
+      "id": "R2-L3",
+      "severity": "high",
+      "title": "Removing private coverage after restore produces a false successful replay",
+      "file": "src/persistence/admission-ledger.ts",
+      "line": 101,
+      "reproduction": "Publish one sealed gap and commit Core with its matching privateIncompleteCoverage entry under clause limited. Retry without the private field on the source and observe conflict. Export and import. The original complete request now returns partial/incomplete, but removing the field on the same actor, grant, reference and public decision returns succeeded with replayed true.",
+      "impact": "The public fallback checks only the incoming optional field. Missing private history cannot establish that the original input was empty. A changed request receives confirmation as an exact retry, without an additional write.",
+      "recommendedDisposition": "Block release. Preserve request identity through protected recovery separate from public export. When the original private input cannot be established, report incomplete for ambiguous retries, including omitted and empty arrays. Keep unambiguous public retries working."
+    },
+    {
+      "id": "R2-L4",
+      "severity": "high",
+      "title": "A sealed gap justification can be published in the same decision",
+      "file": "src/persistence/admission-operations.ts",
+      "line": 118,
+      "reproduction": "Publish an intake with sealedGaps equal to 1, submit the candidate and allow Core. Supply the held finding ID and revision with coverage incomplete, clauseKey limited and statement Private exception JX8046703. Set public rationale to the identical statement. Decide, export and restore succeed. The archive and restored decision contain that private statement.",
+      "impact": "The publication check sees public records and held Finding payloads but never compares the private exception statement supplied alongside the decision. An authorized writer can copy the sealed justification verbatim into public history.",
+      "recommendedDisposition": "Block release. Compare outgoing public wording with private justification text before append and protect retained private statements on later writes. Test direct duplication, derived records and later decisions without exposing the matching text in errors."
+    },
+    {
+      "id": "R2-L5",
+      "severity": "medium",
+      "title": "Snapshot and parsed archive declarations still exclude admission records",
+      "file": "src/persistence/contracts.ts",
+      "line": 544,
+      "reproduction": "Compile a strict NodeNext consumer of dist/persistence/index.js. Compare the recordType of await reader.revision(id) with admission-decision, reader.head(subject) with archive-candidate, reader.listRevisions(0,1)[0] after awaiting the list with admission-policy, and ArchiveContents.revisions elements with access-determination. All four yield TS2367. The restored revision in R2-L2 is an actual admission-decision.",
+      "impact": "StoreReader and ArchiveContents still expose canonical-only StoredRevision and Head types. Consumers cannot safely narrow all runtime records through these public APIs.",
+      "recommendedDisposition": "Expose the full read union for snapshot rows, heads and archive contents. Retain canonical-only generic writes and extend the declarations regression to these four reads."
+    }
+  ],
+  "operationReview": [
+    "The authorizer binds issued handles to actor, action and collection, with designated Core authority for decisions and access. Withdrawal checks the current candidate submitter. The append helper is absent from the public index and generic append paths reject admission records.",
+    "runAdmission snapshots the request, checks authorization again inside the writer and tests replay before evaluating fresh heads. Memory stages a copy and PostgreSQL serializes writers. The claim, revisions, private evidence, one event per revision, receipt and settlement share the transaction. A completed callback followed by a lost reply triggers read-back.",
+    "Fresh decisions resolve current policy, candidate, prior and reassessment before evaluating verified intake and access. Multipart membership unifies equivalent scope keys. Core views preserve the historic determination while resolving the current one. No additional rollback or stale access failure observed."
+  ],
+  "verdict": "Hold release. All nine original reproductions are fixed on this commit. Four additional high-severity failures remain on both adapters. Repair them, add regression coverage and independently review a new freeze.",
+  "limitations": [
+    "Focused local admission tests and disposable probes only. Full offline and live PostgreSQL 16, 17 and 18 runs are separate targets. PGlite does not establish live multi-client behavior. No hosted CI claim.",
+    "Used the supplied Job 6.1 requirements, frozen code, schemas and §41 scenarios. No separate full Contract 3 text was available in the checkout. This review does not certify every interpretation of that document.",
+    "The disclosure cases require a writer who knows the copied text. They demonstrate publication through export and restored records, not discovery of unknown secrets. Scratch checks are described here and excluded from delivery."
+  ]
+}
