@@ -1,0 +1,127 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "major": 18,
+  "sqlVersion": "PostgreSQL 18.7 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "serverVersionNum": 180007,
+  "node": "24.21.0",
+  "npm": "11.19.0",
+  "distribution": {
+    "package": "@embedded-postgres/linux-x64@18.7.0-beta.19",
+    "verifiedIntegrity": "sha512-AtioykrKVZ5N+LNJWnxt1GW3p7yol7/s5nfcvnIpYR6jlCk+c3hHyHgc2c4tK5yeXC/+0uS1Wt53giu22C2yOA=="
+  },
+  "commands": [
+    "node work/rebuild.mjs",
+    "git -C test/scratch/frozen rev-parse HEAD HEAD^{tree} HEAD^ HEAD^^{tree}",
+    "node work/compose.mjs",
+    "cd test/scratch/frozen",
+    "npm run install:offline",
+    "npm run build",
+    "SELECT version(), current_setting('server_version_num') AS num",
+    "node --test test/postgres/admission.test.mjs",
+    "npm run test:postgres",
+    "TMPDIR=\"$PWD/../tmp\" npm run test:postgres"
+  ],
+  "cluster": "Two fresh scratch clusters, SCRAM over loopback TCP via TESSERA_PG_URL. Both queried via pg. First for admission and initial suite, second for full rerun.",
+  "admissionPassed": 74,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "admissionGroups": {
+    "outcomes": 23,
+    "history": 9,
+    "atomicity": 30,
+    "privacy": 3,
+    "additionalLiveCases": 9
+  },
+  "contention": "Different decision IDs: one commit and one conflict for both declined and Core. Identical request: one commit and one replay. Waiting Core blocked after denial and restriction.",
+  "overall": {
+    "tests": 222,
+    "passed": 222,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0
+  },
+  "initialRun": {
+    "tests": 195,
+    "passed": 181,
+    "failed": 14,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0,
+    "exitCode": 1,
+    "error": "ENOENT resolving /tmp or creating a temporary directory there. Reran the entire command with TMPDIR in scratch.",
+    "failures": [
+      {
+        "location": "test/intake-adapters.test.mjs:273:1",
+        "name": "intake service on memory"
+      },
+      {
+        "location": "test/intake-adapters.test.mjs:274:1",
+        "name": "intake service on PostgreSQL (PGlite)"
+      },
+      {
+        "location": "test/intake-adapters.test.mjs:276:3",
+        "name": "intake service on live PostgreSQL"
+      },
+      {
+        "location": "test/intake-adapters.test.mjs:303:1",
+        "name": "resuming a tar after its first checkpoint inspects every current member in the child"
+      },
+      {
+        "location": "test/intake-large.test.mjs:44:1",
+        "name": "10,000 process measurements through PostgreSQL and archive"
+      },
+      {
+        "location": "test/intake-large.test.mjs:211:1",
+        "name": "100,000-entry policy is accepted, an unreportable combination never launches"
+      },
+      {
+        "location": "test/intake-large.test.mjs:226:1",
+        "name": "publication refuses impossible validation work before launching the inspector"
+      },
+      {
+        "location": "test/intake-large.test.mjs:245:4",
+        "name": "Finding batches preserve every measurement and observation at the count boundary"
+      },
+      {
+        "location": "test/intake-large.test.mjs:245:4",
+        "name": "Finding batches preserve every measurement and observation at the bytes boundary"
+      },
+      {
+        "location": "test/intake-large.test.mjs:275:1",
+        "name": "an inspection rejection retains its original code across Finding batches"
+      },
+      {
+        "location": "test/intake-privacy.test.mjs:170:1",
+        "name": "sealed intake through release and restore on memory"
+      },
+      {
+        "location": "test/intake-privacy.test.mjs:174:1",
+        "name": "sealed intake through release and restore on PostgreSQL (PGlite)"
+      },
+      {
+        "location": "test/intake-privacy.test.mjs:179:3",
+        "name": "sealed intake through release and restore on live PostgreSQL"
+      },
+      {
+        "location": "test/intake-private.test.mjs:417:1",
+        "name": "postgres restart: claims, progress, checkpoints, seals and consumption survive closing the database"
+      }
+    ]
+  },
+  "failures": [],
+  "limitations": [
+    "Local run only. Overall includes admission and the memory and PGlite cases in the prescribed runner."
+  ],
+  "setupCommands": [
+    "node package/scripts/hydrate-symlinks.js",
+    "initdb -D data -U postgres --pwfile=pw -A scram-sha-256 --locale=C -E UTF8",
+    "pg_ctl -D data -l server.log -o \"-h 127.0.0.1 -p 54818 -c unix_socket_directories=''\" -w start",
+    "pg_ctl -D data -m fast -w stop"
+  ],
+  "setupNotes": "Verified npm tarball SHA-512 before extraction. Ran setup in test/scratch with package/native/bin on PATH and a disposable password file. Second cluster used clean, clean.log and port 54819.",
+  "overallPassed": 222,
+  "overallFailed": 0,
+  "overallSkipped": 0
+}
