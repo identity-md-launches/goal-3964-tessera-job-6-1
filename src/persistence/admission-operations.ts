@@ -7,6 +7,7 @@ import {
 import { appendDecisionEvidence, archiveEffectsOf, checkDecisionReplay, verifyDecisionFacts } from "./admission-decisions.js";
 import { checkPublicAdmissionReferences, checkReplacementAuthority } from "./admission-curation.js";
 import { runAdmission } from "./admission-ledger.js";
+import { admissionReader } from "./admission-store.js";
 import {
   PersistenceError, type OperationResult, type OperationsOptions, type StoreReader, type StoreTransaction,
 } from "./contracts.js";
@@ -38,6 +39,25 @@ function valid(condition: unknown): asserts condition {
 
 function authorized(condition: unknown): asserts condition {
   if (!condition) throw new PersistenceError("denied", "Admission authority required");
+}
+
+async function checkDecisionAssignments(
+  tx: StoreTransaction, decision: AdmissionDecisionRecord, actorId: string,
+): Promise<void> {
+  checkReplacementAuthority(decision.recusals, actorId);
+  const reader = admissionReader(tx);
+  // A decision cannot silently drop or override an assignment in a cited review.
+  for (const pin of decision.reviews) {
+    const review = (await reader.revision(pin.reviewRevisionId))?.record;
+    valid(review?.recordType === "admission-review" && review.reviewId === pin.reviewId
+      && review.collectionId === decision.collectionId
+      && review.candidate.candidateId === decision.candidate.candidateId
+      && review.candidate.candidateRevisionId === decision.candidate.candidateRevisionId
+      && review.policy.policyId === decision.policy.policyId
+      && review.policy.policyRevisionId === decision.policy.policyRevisionId
+      && review.policy.policyVersion === decision.policy.policyVersion);
+    checkReplacementAuthority(review.recusals, actorId);
+  }
 }
 
 // Only read routing fields before the ledger bounds and snapshots the request.
@@ -83,7 +103,7 @@ export function createAdmissionOperations(
             const by = decision.authority;
             authorized(by.actorId === context.actorId && by.capabilityId === context.capabilityId
               && by.action === "admission.decide");
-            checkReplacementAuthority(decision.recusals, context.actorId);
+            await checkDecisionAssignments(tx, decision, context.actorId);
           } else {
             const by = decision.authority;
             authorized(by.actorId === context.actorId && by.capabilityId === context.capabilityId
