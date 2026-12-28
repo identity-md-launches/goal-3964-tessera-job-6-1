@@ -1,3 +1,4 @@
+import { citeSealedFinding } from "./admission-private.js";
 import { bindAdmissionWriter, isAdmissionType } from "./admission-store.js";
 /**
  * In-memory reference implementation of the Store port (contracts.ts).
@@ -230,7 +231,7 @@ export function createMemoryStore({ sourceWatermark }: MemoryStoreOptions = {}):
       current();
       if (staged === published) staged = copyState(published);
       return staged.intake;
-    }));
+    }), citeSealedFinding);
     try {
       const result = await fn(tx);
       // Intake helpers fn did not wait for still finish before the transaction ends.
@@ -255,7 +256,7 @@ export function createMemoryStore({ sourceWatermark }: MemoryStoreOptions = {}):
           if (!open) throw ended();
           return snapshot;
         };
-        return await fn(bindIntakeState(Object.freeze(readerOf(state)), memoryIntakeBackend(() => state().intake)));
+        return await fn(bindIntakeState(Object.freeze(readerOf(state)), memoryIntakeBackend(() => state().intake), citeSealedFinding));
       } finally {
         open = false;
       }

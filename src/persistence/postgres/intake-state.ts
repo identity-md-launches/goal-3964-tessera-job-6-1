@@ -7,6 +7,7 @@
  * lock, so it commits or rolls back with the caller's other writes. No statement
  * of the public store reads these tables.
  */
+import { citeSealedFinding } from "../admission-private.js";
 import type { Migration } from "../contracts.js";
 import { PersistenceError } from "../contracts.js";
 import { bindIntakeState, type IntakeBackend, type IntakeRows } from "../intake-state.js";
@@ -146,7 +147,7 @@ export function createPostgresIntakeState(
         exec: (fn) => run(async (session) => fn(rows ??= await prepare(session))),
         admission: admission.bind(run),
       };
-      return bindIntakeState(handle, backend);
+      return bindIntakeState(handle, backend, citeSealedFinding);
     },
   };
 }

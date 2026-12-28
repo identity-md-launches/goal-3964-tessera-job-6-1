@@ -22,8 +22,8 @@
  * not as separate exports, so the module's export surface stays as it was. See
  * the "Leases" section for the calls a facade must make and await.
  */
-import { admissionFinding, type AdmissionFindingContext } from "../admission/intake.js";
-import { validateFindingRecord, type FindingRecord } from "../contracts/canonical/index.js";
+import type { AdmissionFindingContext } from "../admission/intake.js";
+import type { FindingRecord } from "../contracts/canonical/index.js";
 import { ISO_INSTANT_PATTERN, OPERATION_REF_PATTERN, PersistenceError, type JsonValue } from "./contracts.js";
 import { canonicalize, sha256Hex } from "./jcs.js";
 
@@ -146,7 +146,11 @@ export interface IntakeBackend {
   admission<T>(write: boolean, fn: (rows: AdmissionEvidenceRows) => Promise<T>): Promise<T>;
 }
 
+type CiteFinding = (payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>) => WithheldCoverage;
+
 interface Binding {
+  /** Only the store supplies the classifier that receives sealed payloads. */
+  readonly citationOf: CiteFinding;
   readonly backend: IntakeBackend;
   /** Calls made on one handle at the same time run one after another. */
   tail: Promise<unknown>;
@@ -158,8 +162,8 @@ interface Binding {
 const bindings = new WeakMap<object, Binding>();
 
 /** Called by a store for every handle it creates. Returns the handle. */
-export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend): H {
-  bindings.set(handle, { backend, tail: Promise.resolve(), required: new Set() });
+export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend, citationOf: CiteFinding): H {
+  bindings.set(handle, { backend, citationOf, tail: Promise.resolve(), required: new Set() });
   return handle;
 }
 
@@ -663,29 +667,10 @@ export interface IntakeAdmissionApi {
 /** A sealed payload can be large, so few are held in memory at once. */
 const SEAL_BATCH = 32;
 
-function citationOf(payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>): WithheldCoverage {
-  try {
-    const checked = validateFindingRecord(payload);
-    if (checked.valid) {
-      const record = checked.value;
-      const context = parts?.get(record.manifest.manifestRevisionId);
-      if (!parts || context) {
-        const { entryKey, incomplete, kind } = admissionFinding(record, context);
-        return Object.freeze({
-          findingId: record.findingId, findingRevisionId: record.revisionId, ...record.manifest,
-          concern: kind === "observation" ? "security" : kind, incomplete, entryKey,
-        });
-      }
-    }
-  } catch {
-    // Never propagate parser diagnostics containing sealed input.
-  }
-  throw integrity("stored intake state is not readable");
-}
-
 async function withheldFindings(tx: object, operationRef: string,
   parts?: ReadonlyMap<string, AdmissionFindingContext>): Promise<readonly WithheldCoverage[]> {
   const ref = token(operationRef, "operation reference");
+  const { citationOf } = binding(tx);
   // Canonical JSON orders members by name, so every seal of the operation starts with this text.
   const prefix = canonicalize({ operationRef: ref }).slice(0, -1) + ",";
   return on(tx, true, async (rows) => {

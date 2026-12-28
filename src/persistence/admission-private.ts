@@ -11,12 +11,33 @@
  * this module is not re-exported by index.ts. Never put a result in a record, receipt,
  * error or log: identities and their number are as private as the content.
  */
-import type { AdmissionFindingContext } from "../admission/intake.js";
+import { admissionFinding, type AdmissionFindingContext } from "../admission/intake.js";
 import { effectiveDisposition, type AdmissionPolicyRecord, type IncompleteCoverage } from "../contracts/canonical/admission.js";
+import { validateFindingRecord } from "../contracts/canonical/index.js";
 import { admissionReader } from "./admission-store.js";
 import { PersistenceError, type JsonValue, type RevisionId, type StoreTransaction } from "./contracts.js";
 import { canonicalDigest, canonicalize } from "./jcs.js";
 import { claimIntake, intakeClaim, type WithheldCoverage, type WithheldFinding } from "./intake-state.js";
+
+export function citeSealedFinding(payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>): WithheldCoverage {
+  try {
+    const checked = validateFindingRecord(payload);
+    if (checked.valid) {
+      const record = checked.value;
+      const context = parts?.get(record.manifest.manifestRevisionId);
+      if (!parts || context) {
+        const { entryKey, incomplete, kind } = admissionFinding(record, context);
+        return Object.freeze({
+          findingId: record.findingId, findingRevisionId: record.revisionId, ...record.manifest,
+          concern: kind === "observation" ? "security" : kind, incomplete, entryKey,
+        });
+      }
+    }
+  } catch {
+    // Never propagate parser diagnostics containing sealed input.
+  }
+  throw new PersistenceError("integrity", "stored intake state is not readable");
+}
 
 export interface AdmissionManifestPin {
   readonly manifestId: string;
