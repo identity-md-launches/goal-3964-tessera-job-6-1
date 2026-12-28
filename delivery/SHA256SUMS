@@ -1,0 +1,4 @@
+3155837a30c1c197f21895194726d9a8168643e8cfc9de4afbc34bc334518699  delivery/freeze.json
+b8b96b11eb29e55fe9947ec9f3cca31906e58f49cb846a1423fbdd76c4178b5d  delivery/tessera-job-6.1.bundle
+c557ee3df49a4eef29825e6e3193a9e0bfcb8bdc5aeb6ecc3e4a551881dfe4bc  delivery/tessera-job-6.1.patch
+dda4ebbe22162d2ac7079c4bf34783dc0a13e42e7698d092a6ec09482c62e5cb  work/rebuild.mjs
