@@ -202,7 +202,7 @@ function admissionReport(source: InspectSource, report: AdmissionReport, json: b
       `toolId: ${TOOL_ID}`, `source: ${source.kind}`, `freshness.indexedThrough: ${page.freshness.indexedThrough}`,
       `freshness.asOf (${timeBasis} time): ${display(page.freshness.asOf)}`,
     ];
-    if (!page.items.length) lines.push("not in this store");
+    if (!page.items.length && page.nextCursor === null) lines.push("not in this store");
     for (const item of page.items) {
       lines.push("Admission revision");
       for (const [key, value] of Object.entries(item)) lines.push(`  ${key}: ${display(value)}`);

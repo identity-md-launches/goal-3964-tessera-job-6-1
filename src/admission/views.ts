@@ -158,15 +158,24 @@ export async function searchAdmission(store: Store, options: AdmissionSearchOpti
   const asOf = asOfOf(options.asOf);
   return await store.read(async (reader: StoreReader) => {
     const { revisions: indexedThrough } = await reader.counts();
-    const rows = await reader.listRevisions(after, limit);
     const current = await readAdmissionCurrent(reader, asOf);
-    const items = rows
-      .filter(row => options.recordType === undefined || row.recordType === options.recordType)
-      .filter(row => isAdmissionType(row.recordType) || row.recordType === "intake-disposition")
-      .map(row => describe(row, current));
-    const last = rows.at(-1);
-    const more = rows.length === limit && last !== undefined && last.sequence < indexedThrough;
-    return { items, nextCursor: more && last ? `seq:${last.sequence}` : null, freshness: { indexedThrough, asOf } };
+    const items: AdmissionSearchItem[] = [];
+    const freshness = { indexedThrough, asOf };
+    let position = after;
+    while (position < indexedThrough) {
+      const rows = await reader.listRevisions(position, Math.min(MAX_DISCOVERY_PAGE, indexedThrough - position));
+      if (!rows.length) break;
+      for (const row of rows) {
+        position = row.sequence;
+        if (!SEARCH_TYPES.has(row.recordType) || (options.recordType !== undefined && row.recordType !== options.recordType)) continue;
+        // Only another match warrants a cursor. Resume before that match.
+        if (items.length === limit) {
+          return { items, nextCursor: `seq:${items[limit - 1]!.sequence}`, freshness };
+        }
+        items.push(describe(row, current));
+      }
+    }
+    return { items, nextCursor: null, freshness };
   });
 }
 
