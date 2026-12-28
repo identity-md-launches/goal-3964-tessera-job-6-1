@@ -13,14 +13,10 @@ function valid(condition: unknown): asserts condition {
   if (!condition) throw new PersistenceError("archive-invalid", "Invalid admission history");
 }
 
-/** A decision may cite only a reassessment opened for the exact decision it follows.
- * The writer and the archive verifier share this rule. */
-export function reassessesPrior(prior: NonNullable<AdmissionDecisionRecord["prior"]>,
-  request: StoreRow["record"] | undefined): request is AdmissionReassessmentRecord {
-  return request?.recordType === "admission-reassessment"
-    && request.reassessmentId === prior.reassessment?.reassessmentId
-    && request.decision.decisionId === prior.decisionId
-    && request.decision.decisionRevisionId === prior.decisionRevisionId;
+/** Compare the request with the current decision resolved from the ledger. */
+export function reassessesPrior(prior: AdmissionDecisionRecord | undefined, request: AdmissionReassessmentRecord): boolean {
+  return prior !== undefined && request.decision.decisionId === prior.decisionId
+    && request.decision.decisionRevisionId === prior.revisionId;
 }
 
 export function admissionRow(row: StoreRow): row is AdmissionRevision {
@@ -181,13 +177,16 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
           break;
         }
         case "admission-reassessment":
-          valid(rows.length === 1 && decisions.get(record.candidate.candidateId)?.revisionId === record.decision.decisionRevisionId);
+          valid(rows.length === 1 && reassessesPrior(decisions.get(record.candidate.candidateId), record));
           break;
         case "admission-decision": {
-          valid(decisions.get(record.candidate.candidateId)?.revisionId === record.prior?.decisionRevisionId);
-          if (record.prior?.reassessment) {
-            valid(reassessesPrior(record.prior,
-              history.get(record.prior.reassessment.reassessmentRevisionId)?.record));
+          const prior = decisions.get(record.candidate.candidateId);
+          valid(prior?.decisionId === record.prior?.decisionId && prior?.revisionId === record.prior?.decisionRevisionId);
+          const citation = record.prior?.reassessment;
+          if (citation) {
+            const request = history.get(citation.reassessmentRevisionId)?.record;
+            valid(request?.recordType === "admission-reassessment" && request.reassessmentId === citation.reassessmentId
+              && reassessesPrior(prior, request));
           }
           const candidate = heads.get(record.candidate.candidateId)?.record;
           const policy = history.get(record.policy.policyRevisionId)?.record;

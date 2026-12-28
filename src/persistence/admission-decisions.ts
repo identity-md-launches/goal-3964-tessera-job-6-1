@@ -35,7 +35,8 @@ function manifestPins(intake: AdmissionIntake): AdmissionManifestPin[] {
 }
 
 /** Call after checking that the prior is current. A request opened for an earlier decision is stale. */
-async function checkReassessment(tx: StoreTransaction, { collectionId, candidate, prior }: AdmissionDecisionRecord) {
+async function checkReassessment(tx: StoreTransaction, { collectionId, candidate, prior }: AdmissionDecisionRecord,
+  current: AdmissionDecisionRecord | undefined) {
   if (!prior?.reassessment) return;
   const request = (await admissionReader(tx).revision(prior.reassessment.reassessmentRevisionId))?.record;
   if (request?.recordType !== "admission-reassessment" || request.collectionId !== collectionId
@@ -43,7 +44,7 @@ async function checkReassessment(tx: StoreTransaction, { collectionId, candidate
     || request.candidate.candidateId !== candidate.candidateId) {
     throw new PersistenceError("invalid-record", "Cited reassessment does not match this decision");
   }
-  if (!reassessesPrior(prior, request)) {
+  if (!reassessesPrior(current, request)) {
     throw new PersistenceError("stale-revision", "Cited reassessment does not concern the current prior decision");
   }
 }
@@ -59,7 +60,7 @@ export async function verifyDecisionFacts(
   const policy = state.requirePolicy(collectionId, decision.policy);
   const candidate = state.requireCandidate(collectionId, decision.candidate);
   const prior = state.checkPriorDecision(collectionId, candidate.candidateId, decision.prior);
-  await checkReassessment(tx, decision);
+  await checkReassessment(tx, decision, prior);
   let intake: AdmissionIntake | undefined;
   let privateFacts: PrivateFindingGateFacts | undefined;
   if (candidate.intake) {

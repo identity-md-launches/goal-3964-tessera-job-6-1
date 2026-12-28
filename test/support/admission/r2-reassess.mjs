@@ -79,14 +79,14 @@ async function setup(store) {
   };
 }
 
-/** Two declines, with a reassessment opened for each while it was current. */
+/** Open a reassessment for the first decline before the second takes its place. */
 async function history(s) {
   const context = { policy: s.published, candidate: candidate({ withoutIntake: true }) };
   await s.submit(context.candidate);
   const first = await s.decide(decisionSet("declined", context).decision);
   const old = await s.reassess(reassessment({ ...context, decision: first }));
   const second = await s.decide(decisionSet("declined", { ...context, serial: 2, prior: first }).decision);
-  return { context, first, old, second };
+  return { context, old, second };
 }
 
 // The archive verifier must refuse the sequence the earlier writer accepted.
@@ -136,6 +136,9 @@ export function register(open, label = open.name) {
     const { context, old, second } = await history(s);
     const request = await s.reassess(reassessment({ ...context, serial: 2, decision: second }));
     const third = citing(decisionSet("declined", { ...context, serial: 3, prior: second }).decision, pin(request));
+    // Even with a current request on file, the decision must cite that exact request.
+    await s.refuse(citing(third, pin(old)), "stale-revision", "stale-with-current-request");
+    await s.exportContents();
     await s.decide(third);
     const archive = await s.exportContents();
     const copy = openMemory(t);
