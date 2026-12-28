@@ -1,0 +1,45 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "major": 17,
+  "observedSqlVersion": "PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "server": {
+    "package": "@embedded-postgres/linux-x64@17.12.0-beta.19",
+    "integrity": "sha512-8N6O9R9fadbb8Fnab2DUwhjVr4zKck8+Z1kTuEKiMdPvlzySv1vVNZLCttsv3ErkIkDwvHq0eWBNi9kAmfrPcw==",
+    "integrityCheck": "SHA-512 of the downloaded tarball equals the registry's dist.integrity",
+    "libraryLinks": "soname links (e.g. libpq.so.5 -> libpq.so.5.17, libicuuc.so.60 -> libicuuc.so.60.2) created in native/lib; ldd resolves every postgres dependency",
+    "transport": "TCP 127.0.0.1 inside the sandbox (Unix sockets are refused by the sandbox: 'could not create Unix socket ... Operation not permitted')",
+    "clusters": "initdb --auth=trust --encoding=UTF8 --locale=C; each run on a fresh cluster; the admission run used default durability, the test:postgres runs used fsync=off, synchronous_commit=off, full_page_writes=off"
+  },
+  "commands": [
+    { "cmd": "node work/rebuild.mjs", "exit": 0, "output": "files verified: 543666c34617e77e80f4edbb598c2b8c3706871d 0cf85c386d122a898e7d742ce9324fd3b07abb8e; reconstruction verified: bundle=0cf85c3… patch=0cf85c3…" },
+    { "cmd": "(test/scratch/frozen) npm run install:offline", "exit": 0, "output": "added 25 packages" },
+    { "cmd": "(test/scratch/frozen) npm run build", "exit": 0, "output": "tsc -p tsconfig.json, no diagnostics" },
+    { "cmd": "SELECT version()", "exit": 0, "output": "PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit" },
+    { "cmd": "TMPDIR=/tmp/claude-1003/t17 TESSERA_PG_URL=postgresql://postgres@127.0.0.1:55417/postgres node --test test/postgres/admission.test.mjs", "exit": 0, "output": "tests 102, suites 12, pass 102, fail 0, cancelled 0, skipped 0, duration_ms 177520" },
+    { "cmd": "npm run test:postgres (fresh cluster, same shell as the admission run)", "exit": 143, "output": "not a test failure: the sandbox's 10-minute command limit killed the shell before the run finished; every case reported before the kill passed" },
+    { "cmd": "npm run test:postgres (fresh cluster, fsync=off, under timeout 575)", "exit": 124, "output": "watchdog stopped it at 575 s inside the admission r2 privacy suite; 0 real failures before then (the files still running were reported as cancelled because of the kill)" },
+    { "cmd": "node --test --test-concurrency=1 test/postgres/conformance.test.mjs test/postgres/concurrency.test.mjs test/postgres/silent.test.mjs test/postgres/inbound.test.mjs test/postgres/admission.test.mjs (fresh cluster, after npm run build)", "exit": 0, "output": "tests 168, pass 168, fail 0, cancelled 0, skipped 0, 260 s" },
+    { "cmd": "node --test --test-concurrency=1 test/intake-private.test.mjs test/intake-adapters.test.mjs test/intake-privacy.test.mjs test/intake-large.test.mjs (fresh cluster)", "exit": 0, "output": "tests 82, pass 82, fail 0, cancelled 0, skipped 0, 434 s" }
+  ],
+  "admissionPassed": 102,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "overall": {
+    "passed": 250,
+    "failed": 0,
+    "skipped": 0,
+    "note": "Covers the nine suites in scripts/test-postgres.mjs, run with the script's own flags (--test --test-concurrency=1) in two parts on fresh PostgreSQL 17.12 clusters, because one test:postgres run takes longer than this machine's 10-minute command limit. Counts are node:test totals, including subtests."
+  },
+  "failures": [],
+  "twoClientRace": {
+    "passed": true,
+    "cases": [
+      "real PostgreSQL: two clients decide one candidate under different decision IDs; declined commits, the waiter conflicts",
+      "real PostgreSQL: two clients decide one candidate under different decision IDs; core commits, the waiter conflicts",
+      "real PostgreSQL: the same decision request sent by two clients commits once and replays to the waiter"
+    ],
+    "alsoPassed": "atomicity: six distinct decision IDs race on one candidate; one wins and every loser conflicts"
+  },
+  "open": "A single uninterrupted npm run test:postgres was not finished on this machine (limit: 10 minutes per command; the run needs about 12 minutes). The same suite list passed in two parts."
+}
