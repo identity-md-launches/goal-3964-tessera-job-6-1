@@ -1,5 +1,5 @@
 {
-  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
   "base": {
     "commit": "041155b02966ef9fd45548c729a893211d680340",
     "tree": "35bcdf9966b84b0db7e899870f8592387299f377"
@@ -8,10 +8,10 @@
     "commit": "3a046f3e94b17fdabca11180d2457cbc52837a8b",
     "overlayTree": "8a55a16a0813266f0831651023d6a5e122908c4a"
   },
-  "admissionPassed": 274,
+  "admissionPassed": 334,
   "admissionFailed": 0,
   "admissionSkipped": 0,
-  "admissionScope": "npm run check -- test/admission-*.test.mjs (memory and PGlite; live PostgreSQL 16/17/18 not run here)",
+  "admissionScope": "npm run check -- test/admission-*.test.mjs in test/scratch/product (27 files, memory and PGlite; exit 0). Live PostgreSQL 16/17/18 not run here: no PostgreSQL server on this machine. test/postgres/admission.test.mjs now registers the eight r2-*.mjs suites beside the original four; that file was syntax-checked only.",
   "cases": [
     {
       "row": 1,
@@ -47,7 +47,7 @@
     },
     {
       "row": 9,
-      "test": "§41.9 partial accounts for an excluded"
+      "test": "§41.9 partial accounts for an excluded missing entry"
     },
     {
       "row": 10,
@@ -79,11 +79,11 @@
     },
     {
       "row": 17,
-      "test": "§41.17–18 (denied) supersedes an exact-scope allowance under another ID"
+      "test": "memory §41.17–18 denied supersedes an exact-scope allowance under another ID"
     },
     {
       "row": 18,
-      "test": "§41.17–18 (restricted) supersedes an exact-scope allowance under another ID"
+      "test": "memory §41.17–18 restricted supersedes an exact-scope allowance under another ID"
     },
     {
       "row": 19,
@@ -96,14 +96,73 @@
   ],
   "check": {
     "exitCode": 1,
-    "tests": 2229,
-    "pass": 2226,
-    "fail": 3,
+    "tests": 2303,
+    "pass": 2302,
+    "fail": 1,
     "skipped": 0,
     "failures": [
-      "✖ public service publishes only the real reader's disposition and exact manifest hashes",
-      "✖ test/intake-session.test.mjs",
-      "✖ pg client on the real driver: a silent active statement ends at the lease deadline"
+      {
+        "test": "pg client on the real driver: a silent active statement ends at the lease deadline",
+        "file": "test/pg-client-socket.test.mjs:68",
+        "failsOnBase": true,
+        "reason": "listen EPERM on a unix socket path under the temp directory: refused by this machine's sandbox. Same failure on clean base 041155b (npm run check -- test/pg-client-socket.test.mjs, exit 1)."
+      }
     ]
-  }
+  },
+  "findings": [
+    {
+      "id": "L1",
+      "status": "fixed",
+      "test": "memory L1 complete-intake allowance then denied across whole-intake encodings"
+    },
+    {
+      "id": "L2",
+      "status": "fixed",
+      "test": "memory L2 a reassessment of an earlier decision is refused and the ledger still exports"
+    },
+    {
+      "id": "L3",
+      "status": "fixed",
+      "test": "memory refuses a restricted revision as a public determination and preserves release"
+    },
+    {
+      "id": "L4",
+      "status": "fixed",
+      "test": "memory §41.16 cited review binds the deciding actor even with empty decision recusals"
+    },
+    {
+      "id": "L5",
+      "status": "fixed",
+      "test": "memory filtered admission pages and linked history survive archive export"
+    },
+    {
+      "id": "L6",
+      "status": "fixed",
+      "test": "public admission receipts and discovery compile against emitted declarations"
+    },
+    {
+      "id": "V1",
+      "status": "fixed",
+      "test": "memory refuses a decision rationale that repeats a sealed Finding"
+    },
+    {
+      "id": "V2",
+      "status": "fixed",
+      "test": "memory restored public admission retries return the complete original receipts"
+    },
+    {
+      "id": "V3",
+      "status": "fixed",
+      "test": "memory filtered admission pages and linked history survive archive export"
+    },
+    {
+      "id": "LOADERS",
+      "status": "fixed",
+      "test": "memory: nothing withheld reaches a snapshot, receipt, error, export, search or the public module",
+      "note": "No dedicated test: src/persistence/intake-state.ts loads only ./contracts.js and ./jcs.js at runtime (the loaders target's static check exits 0 on this tree); the listed test is the existing public-module privacy case that passes with it."
+    }
+  ],
+  "open": [
+    "PostgreSQL 16/17/18 runs of test/postgres/admission.test.mjs with the r2 suites registered have not been executed (targets pg16/pg17/pg18)."
+  ]
 }

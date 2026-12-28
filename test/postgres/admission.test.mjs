@@ -22,6 +22,14 @@ import {
 import { register as registerHistory } from "../support/admission/history.mjs";
 import { register as registerOutcomes } from "../support/admission/outcomes.mjs";
 import { register as registerPrivacy } from "../support/admission/privacy.mjs";
+import { register as registerR2Access } from "../support/admission/r2-access.mjs";
+import { register as registerR2HeldIds } from "../support/admission/r2-held-ids.mjs";
+import { register as registerR2Paging } from "../support/admission/r2-paging.mjs";
+import { register as registerR2Privacy } from "../support/admission/r2-privacy.mjs";
+import { register as registerR2Prose } from "../support/admission/r2-prose.mjs";
+import { register as registerR2Reassess } from "../support/admission/r2-reassess.mjs";
+import { register as registerR2Recusal } from "../support/admission/r2-recusal.mjs";
+import { register as registerR2Retry } from "../support/admission/r2-retry.mjs";
 import { bounded, sandbox, waitForWriterLock } from "../support/persistence/real-postgres.mjs";
 
 const options = { timeout: 60_000 };
@@ -35,6 +43,15 @@ describe("admission outcomes (real PostgreSQL)", { concurrency: false }, () => r
 describe("admission history (real PostgreSQL)", { concurrency: false }, () => registerHistory(open, "real PostgreSQL"));
 describe("admission atomicity (real PostgreSQL)", { concurrency: false }, () => registerAtomicity(open));
 describe("admission privacy (real PostgreSQL)", { concurrency: false }, () => registerPrivacy(open));
+// Round 2 repair suites: the same cases the memory and PGlite files run, on the delivered driver.
+describe("admission r2 access (real PostgreSQL)", { concurrency: false }, () => registerR2Access(open, "real PostgreSQL"));
+describe("admission r2 held-ids (real PostgreSQL)", { concurrency: false }, () => registerR2HeldIds(open, "real PostgreSQL"));
+describe("admission r2 paging (real PostgreSQL)", { concurrency: false }, () => registerR2Paging(open, "real PostgreSQL"));
+describe("admission r2 privacy (real PostgreSQL)", { concurrency: false }, () => registerR2Privacy(open, "real PostgreSQL"));
+describe("admission r2 prose (real PostgreSQL)", { concurrency: false }, () => registerR2Prose(open, "real PostgreSQL"));
+describe("admission r2 reassess (real PostgreSQL)", { concurrency: false }, () => registerR2Reassess(open, "real PostgreSQL"));
+describe("admission r2 recusal (real PostgreSQL)", { concurrency: false }, () => registerR2Recusal(open, "real PostgreSQL"));
+describe("admission r2 retry (real PostgreSQL)", { concurrency: false }, () => registerR2Retry(open, "real PostgreSQL"));
 
 function succeeded(result) {
   assert.equal(result.status, "succeeded", JSON.stringify(result));
