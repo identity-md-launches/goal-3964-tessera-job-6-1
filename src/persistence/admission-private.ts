@@ -39,6 +39,111 @@ export function citeSealedFinding(payload: JsonValue, parts?: ReadonlyMap<string
   throw new PersistenceError("integrity", "stored intake state is not readable");
 }
 
+// Closed values and identities. The schema, grants or append port fix them, so
+// they carry no prose. A sealed detail such as "core" must not match an enum.
+const CLOSED = new Set(["schemaVersion", "recordType", "kind", "action", "withheld", "concern", "classification",
+  "trigger", "appliesTo", "furtherApproval", "coverage", "state", "outcome", "considered", "reconsideration",
+  "archiveClasses", "proposedClasses", "archiveClass", "result", "recommends", "grounds", "notDetermined", "relation",
+  "effectOnPriorDecision", "doesNotImply", "entryKey", "entryKeys", "partsDigest"]);
+const IDENTITY = /^(?:urn:tessera:[a-z-]+:[a-f0-9-]{36}|\d{4}-\d\d-\d\dT[\d:.]+Z)$/i;
+
+/** Every string an author can word freely in a record. */
+export function publicProse(value: unknown): string[] {
+  const texts: string[] = [];
+  const open: { readonly value: unknown; readonly key?: string }[] = [{ value }];
+  for (let next = open.pop(); next; next = open.pop()) {
+    const { value: item, key } = next;
+    if (typeof item === "string") {
+      if (!(key !== undefined && CLOSED.has(key)) && !IDENTITY.test(item)) texts.push(item);
+    } else if (Array.isArray(item)) {
+      for (const child of item) open.push({ value: child, key });
+    } else if (item !== null && typeof item === "object") {
+      for (const [name, child] of Object.entries(item)) open.push({ value: child, key: name });
+    }
+  }
+  return texts;
+}
+
+// Compare words, so case, spacing, punctuation, JSON quoting, compatibility
+// forms and invisible characters do not hide a copy.
+const wordsOf = (text: string): string[] =>
+  text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+/** A shorter text must match on word boundaries: "os" is not a copy inside "those". */
+const DISTINCT = 12;
+/** An excerpt of this many consecutive words is a copy even when the whole detail is not repeated. */
+const RUN = 6;
+
+function* runs(words: readonly string[]): Generator<string> {
+  for (let i = 0; i + RUN <= words.length; i++) yield words.slice(i, i + RUN).join(" ");
+}
+
+/** The texts of a scanner detail that are private in themselves. */
+function detailTexts(detail: string): string[] {
+  const texts = [detail, JSON.stringify(detail)];
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    if (parsed !== null && typeof parsed === "object") {
+      const { module, name, detail: nested } = parsed as Record<string, unknown>;
+      // A pickle import is read as "module.name", never as its JSON.
+      if (typeof module === "string" && typeof name === "string") texts.push(`${module}.${name}`);
+      // Each level was quoted as a JSON string, so nesting is bounded by its length.
+      if (typeof nested === "string") texts.push(...detailTexts(nested));
+    }
+  } catch {
+    // Not JSON. The text itself is already listed.
+  }
+  return texts;
+}
+
+const REPORTED = "Scanner reported ";
+/** Fixed sentences of the projection. The same words appear in public Findings. */
+const FIXED = /^(?:Scanner reported incomplete coverage of this file\.|Persistence limits exceeded\. File observations omitted\.|Inspection rejected with code [a-z0-9/-]+\.(?: Scanner findings omitted\.)?|No completed file measurements were reported\.)$/;
+
+function sealedTexts(payload: JsonValue): string[] {
+  const checked = validateFindingRecord(payload);
+  // Older seals may hold any JSON. Protect all their wording.
+  if (!checked.valid) return publicProse(payload);
+  const { result } = checked.value.finding;
+  if (result.kind !== "assessment" || FIXED.test(result.conclusion)) return [];
+  if (result.conclusion.startsWith(REPORTED)) {
+    try {
+      const fact: unknown = JSON.parse(result.conclusion.slice(REPORTED.length));
+      const detail = (fact as { detail?: unknown } | null)?.detail;
+      if (typeof detail === "string") return detailTexts(detail);
+    } catch {
+      // Not the projection's envelope. Compare the whole conclusion.
+    }
+  }
+  return [result.conclusion];
+}
+
+/**
+ * Bound by each store as the only reader of sealed payloads for this check. The
+ * result says only whether the public texts repeat one: its whole text, an excerpt
+ * of six consecutive words, or a distinctive value such as a token or digest.
+ */
+export function repeatsSealedText(publicText: readonly string[]): (payload: JsonValue) => boolean {
+  const texts = publicText.map(wordsOf);
+  // U+0000 is never part of a word, so nothing matches across two texts.
+  const spaced = texts.map(words => ` ${words.join(" ")} `).join("\0");
+  const compact = texts.map(words => words.join("")).join("\0");
+  const excerpts = new Set<string>();
+  for (const words of texts) for (const run of runs(words)) excerpts.add(run);
+  const contains = (words: readonly string[]): boolean => {
+    const joined = words.join("");
+    return joined.length >= DISTINCT ? compact.includes(joined) : joined !== "" && spaced.includes(` ${words.join(" ")} `);
+  };
+  return payload => sealedTexts(payload).some(text => {
+    const words = wordsOf(text);
+    if (contains(words)) return true;
+    for (const run of runs(words)) if (excerpts.has(run)) return true;
+    return text.split(/[\s"'`,;:=(){}[\]<>\\]+/).some(value => {
+      const parts = wordsOf(value);
+      return parts.join("").length >= DISTINCT && /\p{N}/u.test(value) && contains(parts);
+    });
+  });
+}
+
 export interface AdmissionManifestPin {
   readonly manifestId: string;
   readonly manifestRevisionId: string;

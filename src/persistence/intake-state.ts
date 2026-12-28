@@ -149,10 +149,13 @@ export interface IntakeBackend {
 }
 
 type CiteFinding = (payload: JsonValue, parts?: ReadonlyMap<string, AdmissionFindingContext>) => WithheldCoverage;
+/** Prepares public text once, then answers for each payload only whether that text repeats it. */
+type RepeatsSealed = (publicText: readonly string[]) => (payload: JsonValue) => boolean;
 
 interface Binding {
-  /** Only the store supplies the classifier that receives sealed payloads. */
+  /** Only the store supplies the functions that receive sealed payloads. */
   readonly citationOf: CiteFinding;
+  readonly repeats?: RepeatsSealed;
   readonly backend: IntakeBackend;
   /** Calls made on one handle at the same time run one after another. */
   tail: Promise<unknown>;
@@ -164,8 +167,8 @@ interface Binding {
 const bindings = new WeakMap<object, Binding>();
 
 /** Called by a store for every handle it creates. Returns the handle. */
-export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend, citationOf: CiteFinding): H {
-  bindings.set(handle, { backend, citationOf, tail: Promise.resolve(), required: new Set() });
+export function bindIntakeState<H extends object>(handle: H, backend: IntakeBackend, citationOf: CiteFinding, repeats?: RepeatsSealed): H {
+  bindings.set(handle, { backend, citationOf, repeats, tail: Promise.resolve(), required: new Set() });
   return handle;
 }
 
@@ -656,6 +659,12 @@ export type WithheldCoverage = WithheldFinding & { readonly entryKey: string | n
 export interface IntakeAdmissionApi {
   /** Refuse a public revision collision with a held Finding, without revealing its identity. Writer transactions only. */
   checkRevisionsAvailable(tx: object, revisionIds: readonly string[]): Promise<void>;
+  /**
+   * Refuse public text that repeats a held Finding, without saying which text or Finding.
+   * Compares with the seals of the given intake operations, or with every held seal when
+   * null. Writer transactions only.
+   */
+  checkTextAvailable(tx: object, publicText: readonly string[], operationRefs: readonly string[] | null): Promise<void>;
   /** Citations of the Findings of one intake that are still sealed, ordered by Finding id. */
   withheld(tx: object, operationRef: string): Promise<readonly WithheldFinding[]>;
   /** Include the file key only for matching observations to coverage summaries. */
@@ -671,31 +680,38 @@ export interface IntakeAdmissionApi {
 /** A sealed payload can be large, so few are held in memory at once. */
 const SEAL_BATCH = 32;
 
+/** Canonical JSON orders members by name, so every seal of an operation starts with this text. */
+const sealPrefix = (operationRef: string): string => canonicalize({ operationRef }).slice(0, -1) + ",";
+
+/** Visits the held seals whose text starts with `prefix`, in id order, each checked against its stored digest. */
+async function eachHeldSeal(rows: IntakeRows, prefix: string, visit: (seal: SealedIntakeFinding) => void): Promise<void> {
+  const ids = await rows.heldSeals(prefix);
+  for (let i = 0; i < ids.length; i += SEAL_BATCH) {
+    const batch = ids.slice(i, i + SEAL_BATCH);
+    const texts = new Map((await rows.sealTexts(batch)).map((row) => [row.sealId, row]));
+    for (const sealId of batch) {
+      const stored = texts.get(sealId);
+      if (stored === undefined) throw integrity("stored intake state is not readable");
+      const seal = parse<SealedIntakeFinding>(stored.text);
+      if (seal.sealId !== sealId || contentDigest(seal) !== stored.digest) throw integrity("stored intake state is not readable");
+      visit(seal);
+    }
+  }
+}
+
 async function withheldFindings(tx: object, operationRef: string,
   parts?: ReadonlyMap<string, AdmissionFindingContext>): Promise<readonly WithheldCoverage[]> {
   const ref = token(operationRef, "operation reference");
   const { citationOf } = binding(tx);
-  // Canonical JSON orders members by name, so every seal of the operation starts with this text.
-  const prefix = canonicalize({ operationRef: ref }).slice(0, -1) + ",";
   return on(tx, true, async (rows) => {
-    const ids = await rows.heldSeals(prefix);
     const found = new Map<string, WithheldCoverage>();
-    for (let i = 0; i < ids.length; i += SEAL_BATCH) {
-      const batch = ids.slice(i, i + SEAL_BATCH);
-      const texts = new Map((await rows.sealTexts(batch)).map((row) => [row.sealId, row]));
-      for (const sealId of batch) {
-        const stored = texts.get(sealId);
-        if (stored === undefined) throw integrity("stored intake state is not readable");
-        const seal = parse<SealedIntakeFinding>(stored.text);
-        if (seal.sealId !== sealId || seal.operationRef !== ref || contentDigest(seal) !== stored.digest) {
-          throw integrity("stored intake state is not readable");
-        }
-        const citation = citationOf(seal.payload, parts);
-        const other = found.get(citation.findingId);
-        if (other !== undefined && canonicalize(other) !== canonicalize(citation)) throw integrity("stored intake state is not readable");
-        found.set(citation.findingId, citation);
-      }
-    }
+    await eachHeldSeal(rows, sealPrefix(ref), (seal) => {
+      if (seal.operationRef !== ref) throw integrity("stored intake state is not readable");
+      const citation = citationOf(seal.payload, parts);
+      const other = found.get(citation.findingId);
+      if (other !== undefined && canonicalize(other) !== canonicalize(citation)) throw integrity("stored intake state is not readable");
+      found.set(citation.findingId, citation);
+    });
     return Object.freeze([...found.values()].sort((a, b) => ascending(a.findingId, b.findingId)));
   });
 }
@@ -708,6 +724,22 @@ const admissionApi: IntakeAdmissionApi = Object.freeze({
     await required(tx, () => on(tx, true, async (rows) => {
       if (await rows.hasHeldRevision(ids)) {
         throw new PersistenceError("invalid-record", "Invalid admission record set or reference");
+      }
+    }));
+  },
+  async checkTextAvailable(tx: object, publicText: readonly string[], operationRefs: readonly string[] | null) {
+    const prefixes = operationRefs === null ? [""]
+      : [...new Set(operationRefs)].map(ref => sealPrefix(token(ref, "operation reference")));
+    const { repeats } = binding(tx);
+    // A failed guard must abort even if an internal caller catches its error.
+    await required(tx, () => on(tx, true, async (rows) => {
+      let repeated: ((payload: JsonValue) => boolean) | undefined;
+      for (const prefix of prefixes) {
+        await eachHeldSeal(rows, prefix, ({ payload }) => {
+          if (repeats === undefined) throw integrity("stored intake state is not readable");
+          repeated ??= repeats(publicText);
+          if (repeated(payload)) throw new PersistenceError("invalid-record", "Invalid admission record set or reference");
+        });
       }
     }));
   },

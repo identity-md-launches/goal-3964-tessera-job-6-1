@@ -9,8 +9,11 @@ import {
   type AdmissionReviewRecord, type ArchiveCandidateRecord, type Recusal,
 } from "../contracts/canonical/admission.js";
 import { runAdmission } from "./admission-ledger.js";
+import { publicProse } from "./admission-private.js";
 import { admissionReader } from "./admission-store.js";
 import { PersistenceError, type OperationResult, type OperationsOptions, type RevisionId, type StoreTransaction } from "./contracts.js";
+import { discover } from "./discovery.js";
+import { claimIntake } from "./intake-state.js";
 import { canonicalDigest } from "./jcs.js";
 
 type CurationRecord = AdmissionPolicyRecord | ArchiveCandidateRecord | AdmissionAssessmentRecord
@@ -42,9 +45,64 @@ export function checkReplacementAuthority(recusals: readonly Recusal[], actorId:
   }
 }
 
+/** The operation of the intake that published a manifest revision, or undefined. */
+async function publishingIntake(tx: StoreTransaction, manifestRevisionId: RevisionId) {
+  let cursor: string | null = null;
+  do {
+    const page = await discover(tx, { kind: "inbound", targetKind: "revision", id: manifestRevisionId,
+      ...(cursor === null ? {} : { cursor }) });
+    for (const link of page.items) {
+      if (!("field" in link) || !/^\/(?:partRevisionIds\/\d+|manifest\/manifestRevisionId)$/.test(link.field)) continue;
+      const row = await tx.revision(link.revisionId);
+      if (row?.record.recordType === "intake-disposition") return row;
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return undefined;
+}
+
+/**
+ * Operations of every intake the records name: directly, through a candidate or
+ * one of its revisions, or through a manifest. Null when they name none, as a
+ * policy does, since nothing then narrows which sealed content they could repeat.
+ */
+async function intakeOperations(tx: StoreTransaction, records: readonly AdmissionRecord[]): Promise<string[] | null> {
+  const operations = new Set<string>();
+  const covered = new Set<string>();
+  const manifests: RevisionId[] = [];
+  const reader = admissionReader(tx);
+  type Row = NonNullable<Awaited<ReturnType<typeof reader.revision>>>;
+  const cover = ({ record, operationRef }: Pick<Row, "record" | "operationRef">) => {
+    if (record.recordType !== "intake-disposition") return;
+    operations.add(operationRef);
+    covered.add(record.manifest.manifestRevisionId);
+    if (record.schemaVersion === "2") for (const part of record.partRevisionIds) covered.add(part);
+  };
+  const queue = new Set(JSON.stringify(records).match(/urn:tessera:revision:[a-f0-9-]{36}/g));
+  // A Set also visits what is added while iterating, and each revision once.
+  for (const id of queue) {
+    if (covered.has(id)) continue;
+    const row = await reader.revision(id as RevisionId);
+    if (row?.record.recordType === "archive-candidate") {
+      const { intake, previousRevisionId } = row.record;
+      if (intake) queue.add(intake.intakeRevisionId);
+      if (previousRevisionId) queue.add(previousRevisionId);
+    } else if (row?.record.recordType === "package-manifest") {
+      manifests.push(row.record.revisionId);
+    } else if (row) cover(row);
+  }
+  for (const id of manifests) {
+    if (covered.has(id)) continue;
+    const row = await publishingIntake(tx, id);
+    if (row) cover(row);
+  }
+  return operations.size ? [...operations] : null;
+}
+
 // Structured citations are also checked by the append port. Check embedded
 // identifiers in public prose without retrieving or enumerating sealed data.
-// Authors remain responsible for disclosure review of free text.
+// The store then compares the prose with the held Findings of the same intake.
+// It answers only by refusing. Authors remain responsible for a paraphrase.
 export async function checkPublicAdmissionReferences(tx: StoreTransaction, records: readonly AdmissionRecord[],
   operationRef: string): Promise<void> {
   const local = new Set(records.map(r => r.revisionId));
@@ -60,6 +118,8 @@ export async function checkPublicAdmissionReferences(tx: StoreTransaction, recor
     for (const id of findings) valid(heads.get(id)?.recordType === "finding");
   }
   if (revisions.size) valid((await tx.existingRevisions([...revisions])).size === revisions.size);
+  await claimIntake.admission.checkTextAvailable(tx, [operationRef, ...publicProse(records)],
+    await intakeOperations(tx, records));
 }
 
 async function checkDetermination(tx: StoreTransaction, state: AdmissionCurrent, record: AccessDeterminationRecord) {
