@@ -1,0 +1,159 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "baseTree": "35bcdf9966b84b0db7e899870f8592387299f377",
+  "ref": "refs/heads/tessera-job-6.1-frozen",
+  "bundleTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "patchTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "hashes": {
+    "delivery/freeze.json": "3155837a30c1c197f21895194726d9a8168643e8cfc9de4afbc34bc334518699",
+    "delivery/tessera-job-6.1.bundle": "b8b96b11eb29e55fe9947ec9f3cca31906e58f49cb846a1423fbdd76c4178b5d",
+    "delivery/tessera-job-6.1.patch": "c557ee3df49a4eef29825e6e3193a9e0bfcb8bdc5aeb6ecc3e4a551881dfe4bc",
+    "work/rebuild.mjs": "dda4ebbe22162d2ac7079c4bf34783dc0a13e42e7698d092a6ec09482c62e5cb"
+  },
+  "hashAlgorithm": "SHA-256",
+  "pins": {
+    "job6Commit": "3a046f3e94b17fdabca11180d2457cbc52837a8b",
+    "job6Tree": "fb569a97f82672c5e62fde54b9aedd2c3f29db1c",
+    "overlayTree": "8a55a16a0813266f0831651023d6a5e122908c4a",
+    "composedTree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7"
+  },
+  "verification": {
+    "checksumsMatched": 4,
+    "bundleVerified": true,
+    "commitsAboveBase": 1,
+    "parents": [
+      "041155b02966ef9fd45548c729a893211d680340"
+    ],
+    "message": "Finish Archive Admission",
+    "trailers": [],
+    "cleanAfterCheck": true
+  },
+  "runtime": {
+    "node": "24.21.0",
+    "npm": "11.19.0",
+    "dependencies": "vendor/npm"
+  },
+  "commands": [
+    "node -v",
+    "npm -v",
+    "node work/compose.mjs",
+    "sha256sum --check --strict delivery/SHA256SUMS",
+    "node work/rebuild.mjs",
+    "cd test/scratch/frozen && git bundle verify ../../../delivery/tessera-job-6.1.bundle && git bundle list-heads ../../../delivery/tessera-job-6.1.bundle",
+    "cd test/scratch/frozen && git log -1 --format='%H %T %P%n%B' && git log -1 --format=%B | git interpret-trailers --parse",
+    "cd test/scratch/frozen && git rev-list --count HEAD^..HEAD && git diff --check HEAD^ HEAD",
+    "git -C test/scratch/patch-base rev-parse HEAD HEAD^{tree} && git -C test/scratch/patch-base write-tree",
+    "cd test/scratch/frozen && npm run check",
+    "cd test/scratch && git clone -q --no-local --no-checkout frozen baseline && git -C baseline checkout --detach 041155b02966ef9fd45548c729a893211d680340",
+    "cd test/scratch/baseline && npm run check -- test/intake-hostile.test.mjs",
+    "cd test/scratch/baseline && npm run check -- test/intake-hostile.test.mjs test/intake-session.test.mjs",
+    "cd test/scratch && git clone -q --no-local --no-checkout frozen retry && git -C retry checkout --detach 8f1488f94b6e1e6334a20b2444978ed40da500d6",
+    "cd test/scratch/retry && npm run check -- test/intake-hostile.test.mjs test/intake-session.test.mjs",
+    "cd test/scratch/retry && npm run check -- test/admission-*.test.mjs",
+    "cd test/scratch/baseline && npm run check -- test/pg-client-socket.test.mjs",
+    "cd test/scratch/retry && mkdir -p test/scratch && TMPDIR=/proc/self/cwd/test/scratch npm run check -- test/pg-client-socket.test.mjs",
+    "git -C test/scratch/frozen status --porcelain"
+  ],
+  "environment": "npm_config_cache and TMPDIR were directed to scratch (../npm-cache and .. from each checkout). The short TMPDIR socket command ran twice, first sandboxed and then with local listening permitted. The check script installed from an empty local cache.",
+  "reconstruction": "work/rebuild.mjs initialized two clean repositories at the pinned base. It fetched the advertised ref from the bundle in frozen and applied the binary patch with git apply --binary --index in patch-base.",
+  "exit": 1,
+  "total": 2229,
+  "passed": 2226,
+  "failed": 3,
+  "skipped": 0,
+  "cancelled": 0,
+  "todo": 0,
+  "suiteFiles": 90,
+  "admissionTotal": 274,
+  "admissionPassed": 274,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "admission": {
+    "exit": 0,
+    "total": 274,
+    "passed": 274,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0,
+    "suiteFiles": 18,
+    "pattern": "test/admission-*.test.mjs",
+    "method": "Separate offline check on the same commit. All admission files and their ordered TAP results matched the full run. Counts are included in the full total."
+  },
+  "diagnostics": {
+    "stages": "Offline install (25 packages), typecheck and clean build succeeded. The test step failed.",
+    "failures": [
+      {
+        "location": "test/intake-hostile.test.mjs:30:1",
+        "test": "public service publishes only the real reader's disposition and exact manifest hashes",
+        "code": "ERR_UNSUPPORTED_RESOLVE_REQUEST",
+        "detail": "The service import at line 42 reaches intake-state through src/intake/service.ts:33. test/support/intake-hostile.mjs:17-21 rewrites relative JS imports to data URLs. The canonical validators import ajv/dist/2020.js, which cannot resolve from a data URL."
+      },
+      {
+        "location": "test/intake-session.test.mjs:1:1",
+        "code": "ERR_UNSUPPORTED_RESOLVE_REQUEST",
+        "detail": "At lines 29-30 the loader substitutes only contracts and jcs before importing the intake-state data URL. The new ../admission/intake.js import has no resolvable base (ERR_INVALID_URL). The file fails before registering its 15 tests and counts as one failed test."
+      },
+      {
+        "location": "test/pg-client-socket.test.mjs:78:1",
+        "test": "pg client on the real driver: a silent active statement ends at the lease deadline",
+        "code": "ENOENT",
+        "detail": "At line 27 the socket path exceeded the 100-byte threshold with the scratch TMPDIR, so mkdtemp used an unavailable /tmp fallback. The pinned base reproduced this error. With a shorter scratch path, listen at line 70 returned EPERM in the sandbox. The same offline test passed with Unix socket listening permitted."
+      }
+    ],
+    "analysis": "Both unchanged test loaders fail after src/persistence/intake-state.ts:25-26 introduced runtime imports of admission/intake and contracts/canonical/index. The failure occurs during test module loading. A follow-up should use file-backed modules for the affected imports and preserve the test doubles.",
+    "baseHostile": {
+      "exit": 0,
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    "baseBoth": {
+      "exit": 0,
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0
+    },
+    "frozenBothRetry": {
+      "exit": 1,
+      "total": 6,
+      "passed": 4,
+      "failed": 2,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0,
+      "suiteFiles": 2
+    },
+    "socketBase": {
+      "exit": 1,
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "error": "ENOENT"
+    },
+    "socketFrozenShortPath": {
+      "exit": 1,
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "error": "EPERM"
+    },
+    "socketFrozenShortPathListenAllowed": {
+      "exit": 0,
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "limitations": [
+    "Local offline verification only. Live PostgreSQL version checks belong to separate targets.",
+    "Base comparison and failure retry targeted the three failing files. No product or test changes were made."
+  ]
+}
