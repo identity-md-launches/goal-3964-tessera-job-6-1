@@ -4,17 +4,52 @@ import {
   type AdmissionPolicyRecord, type ArchiveCandidateRecord, type ArtifactScope,
   type CandidatePin, type DecisionPin, type DeterminationPin, type PolicyUse,
 } from "../contracts/canonical/admission.js";
-import { checkAdmissionRow, type AdmissionReader } from "../persistence/admission-store.js";
+import { scopeKey } from "../contracts/canonical/admission/rules.js";
+import { checkAdmissionRow, type AdmissionReader, type StoreRow } from "../persistence/admission-store.js";
 import { PersistenceError, type StoreReader } from "../persistence/contracts.js";
+import { verifyParts } from "../persistence/manifest-parts.js";
+import { canonicalDigest } from "../persistence/jcs.js";
 
 type Reader = Pick<AdmissionReader, "listRevisions"> & Partial<Pick<StoreReader, "counts">>;
 
-// Bucket by pinned revisions and members. The canonical comparator below
-// decides equality, including the complete-intake counts and digest.
-function bucket(scope: ArtifactScope): string {
-  if (scope.kind === "complete-intake") return scope.intake.intakeRevisionId;
-  return JSON.stringify(scope.manifests.map(part =>
-    JSON.stringify([part.manifestRevisionId, [...part.entryKeys].sort()])).sort());
+/** Resolve compact pins only from earlier, digest-verified multipart intakes.
+ * Entries always key themselves, even when they precede the disposition.
+ * Keep this index local to one ledger scan, including during archive replay. */
+export function accessScopes() {
+  const aliases = new Map<string, string>();
+
+  function observe(row: StoreRow, history: ReadonlyMap<string, StoreRow>) {
+    const record = row.record;
+    if (record.recordType !== "intake-disposition" || record.schemaVersion !== "2") return;
+    if (row.subjectId !== record.intakeId || row.revisionId !== record.revisionId ||
+        row.sha256 !== canonicalDigest(record)) inconsistent();
+    const parts = record.partRevisionIds.map(id => {
+      const part = history.get(id);
+      if (part?.recordType !== "package-manifest") inconsistent();
+      return part;
+    });
+    verifyParts(record, parts);
+    let entryCount = 0;
+    const members = parts.map(part => {
+      const manifest = part.record;
+      if (manifest.recordType !== "package-manifest") inconsistent();
+      entryCount += manifest.components.length;
+      return { manifestId: manifest.manifestId, manifestRevisionId: manifest.revisionId,
+        entryKeys: manifest.components.map(c => c.entryKey) };
+    });
+    const compact = scopeKey({
+      kind: "complete-intake", manifest: record.manifest,
+      intake: { intakeId: record.intakeId, intakeRevisionId: record.revisionId },
+      partsDigest: record.partsDigest, partCount: parts.length, entryCount,
+    });
+    aliases.set(compact, scopeKey({ kind: "entries", manifests: members }));
+  }
+
+  function key(scope: ArtifactScope) {
+    const raw = scopeKey(scope);
+    return scope.kind === "entries" ? raw : aliases.get(raw);
+  }
+  return { observe, key };
 }
 
 function stale(): never {
@@ -38,10 +73,11 @@ export async function readAdmissionCurrent(reader: Reader, asOf: string | number
   const policyHeads = new Map<string, Pick<AdmissionPolicyRecord, "collectionId" | "revisionId">>();
   const candidates = new Map<string, ArchiveCandidateRecord>();
   const decisions = new Map<string, AdmissionDecisionRecord>();
-  const access = new Map<string, Map<string, AccessDeterminationRecord[]>>();
+  const scopes = accessScopes();
+  const access = new Map<string, Map<string, AccessDeterminationRecord>>();
 
   function latestAccess(collectionId: string, scope: ArtifactScope): AccessDeterminationRecord | null {
-    return access.get(collectionId)?.get(bucket(scope))?.find(d => sameArtifactScope(d.scope, scope)) ?? null;
+    return access.get(collectionId)?.get(scopes.key(scope) ?? scopeKey(scope)) ?? null;
   }
 
   function candidateHead(collectionId: string, candidateId: string): ArchiveCandidateRecord | null {
@@ -58,6 +94,7 @@ export async function readAdmissionCurrent(reader: Reader, asOf: string | number
     return policies.get(collectionId) ?? null;
   }
 
+  const manifests = new Map<string, StoreRow>();
   const total = (await reader.counts?.())?.revisions;
   let after = 0;
   while (total === undefined || after < total) {
@@ -69,6 +106,12 @@ export async function readAdmissionCurrent(reader: Reader, asOf: string | number
       if (row.sequence !== ++after || row.recordType !== row.record.recordType) inconsistent();
       const record = row.record;
       switch (record.recordType) {
+        case "package-manifest":
+          if (record.basis === "intake-observed") manifests.set(row.revisionId, row);
+          break;
+        case "intake-disposition":
+          scopes.observe(row, manifests);
+          break;
         case "admission-policy": {
           checkAdmissionRow(row);
           const { policyId, collectionId, revisionId } = record;
@@ -106,15 +149,16 @@ export async function readAdmissionCurrent(reader: Reader, asOf: string | number
         case "access-determination": {
           checkAdmissionRow(row);
           const { collectionId, scope, previousDetermination: pin } = record;
-          const byScope = access.get(collectionId) ?? new Map<string, AccessDeterminationRecord[]>();
-          const key = bucket(scope);
-          const matches = byScope.get(key) ?? [];
-          const index = matches.findIndex(d => sameArtifactScope(d.scope, scope));
-          const previous = matches[index];
+          const byScope = access.get(collectionId) ?? new Map<string, AccessDeterminationRecord>();
+          const resolved = scopes.key(scope);
+          // Full store snapshots must contain the pinned multipart history.
+          if (resolved === undefined && total !== undefined) inconsistent();
+          const key = resolved ?? scopeKey(scope);
+          const previous = byScope.get(key);
           if (pin && (!previous || pin.determinationId !== previous.determinationId ||
               pin.determinationRevisionId !== previous.revisionId)) inconsistent();
-          matches[index < 0 ? matches.length : index] = record;
-          byScope.set(key, matches);
+          // Even unlinked legacy determinations supersede by ledger order.
+          byScope.set(key, record);
           access.set(collectionId, byScope);
           break;
         }
@@ -151,6 +195,11 @@ export async function readAdmissionCurrent(reader: Reader, asOf: string | number
     const current = latestAccess(collectionId, scope);
     if (current ? !pin || current.determinationId !== pin.determinationId ||
         current.revisionId !== pin.determinationRevisionId : pin !== undefined) stale();
+    // A chain keeps its original wire encoding. The lookup above prevents
+    // an alternate encoding from claiming to be a first determination.
+    if (current && !sameArtifactScope(current.scope, scope)) {
+      throw new PersistenceError("invalid-record", "Use the existing access scope encoding");
+    }
     return current ?? undefined;
   }
 

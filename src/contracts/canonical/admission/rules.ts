@@ -17,7 +17,7 @@
 import type { ValidationIssue } from "../../index.js";
 import type {
   AccessDeterminationRecord, AdmissionAssessmentRecord, AdmissionDecisionRecord, AdmissionPolicyRecord,
-  AdmissionRecord, AdmissionReviewRecord, ArchiveRecordPin, ArtifactScope, CoreAdmission, CoreArchiveRecord,
+  AdmissionRecord, AdmissionReviewRecord, ArchiveRecordPin, ArtifactScope, CompleteIntakeScope, CoreAdmission, CoreArchiveRecord,
   EntriesScope, EvidenceReference, ExcludedEntry, FindingCitation, IncompleteCoverage, IntakePin, PolicyUse,
   Recusal, RegistryArchiveRecord, ReplacementDisposition,
 } from "./types.js";
@@ -286,7 +286,12 @@ export function sameArtifactScope(a: ArtifactScope, b: ArtifactScope): boolean {
   return scopeKey(a) === scopeKey(b);
 }
 
-function scopeKey(scope: ArtifactScope): string {
+/** A representation key. Ledger readers can also supply members expanded
+ * from verified manifest parts without constructing a wire record. */
+export function scopeKey(scope: Omit<CompleteIntakeScope, "description"> | {
+  kind: "entries";
+  manifests: readonly { manifestId: string; manifestRevisionId: string; entryKeys: readonly string[] }[];
+}): string {
   if (scope.kind === "complete-intake") {
     const { intake, manifest, partCount, partsDigest, entryCount } = scope;
     return JSON.stringify([scope.kind, intake.intakeId, intake.intakeRevisionId, manifest.manifestId,

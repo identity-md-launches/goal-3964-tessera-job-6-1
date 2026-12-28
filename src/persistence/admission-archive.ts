@@ -1,3 +1,4 @@
+import { accessScopes } from "../admission/current.js";
 import {
   effectiveDisposition, sameArtifactScope, type AccessDeterminationRecord, type AdmissionDecisionRecord,
   type AdmissionPolicyRecord, type AdmissionRecord, type ArchiveCandidateRecord,
@@ -112,7 +113,8 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
   const findings = new Map<string, Set<string>>();
   const policies = new Map<string, AdmissionPolicyRecord[]>();
   const decisions = new Map<string, AdmissionDecisionRecord>();
-  const determinations = new Map<string, AccessDeterminationRecord[]>();
+  const scopes = accessScopes();
+  const determinations = new Map<string, Map<string, AccessDeterminationRecord>>();
 
   function verify(op: LedgerEntry, rows: readonly AdmissionRevision[]) {
     const batch = new Map<string, AdmissionRecord>();
@@ -124,7 +126,7 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
     const decisionsHere = records.filter(r => r.recordType === "admission-decision");
     valid(decisionsHere.length <= 1);
     const decision = decisionsHere[0];
-    const access = determinations.get(rows[0].record.collectionId) ?? [];
+    const access = determinations.get(rows[0].record.collectionId) ?? new Map<string, AccessDeterminationRecord>();
     for (const record of records) {
       checkAdmissionLinks(batch, record, history, heads);
       for (const [id] of JSON.stringify(record).matchAll(/urn:tessera:finding:[a-f0-9-]{36}/g)) {
@@ -159,9 +161,12 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
           break;
         case "access-determination": {
           valid(rows.length === 1);
-          const prior = access.findLast(a => sameArtifactScope(a.scope, record.scope));
-          if (record.previousDetermination) valid(prior?.revisionId === record.previousDetermination.determinationRevisionId);
-          access.push(record);
+          const key = scopes.key(record.scope);
+          valid(key);
+          const prior = access.get(key);
+          valid(prior?.revisionId === record.previousDetermination?.determinationRevisionId
+            && (!prior || sameArtifactScope(prior.scope, record.scope)));
+          access.set(key, record);
           determinations.set(record.collectionId, access);
           break;
         }
@@ -179,8 +184,9 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
           const policy = history.get(record.policy.policyRevisionId)?.record;
           valid(candidate?.recordType === "archive-candidate" && policy?.recordType === "admission-policy");
           const d = effectiveDisposition(record);
+          const key = "core" in d ? scopes.key(d.core.scope) : undefined;
           checkDecision(record, candidate, policy, history, findings,
-            "core" in d ? access.findLast(a => sameArtifactScope(a.scope, d.core.scope)) : undefined, revisions, receipts);
+            key ? access.get(key) : undefined, revisions, receipts);
           decisions.set(candidate.candidateId, record);
           break;
         }
@@ -208,6 +214,7 @@ export function admissionHistory(revisions: readonly StoreRow[]) {
         published.add(row.revisionId);
         findings.set(id, published);
       }
+      scopes.observe(row, history);
       history.set(row.revisionId, row);
       heads.set(row.subjectId, row);
     }
