@@ -3,8 +3,8 @@ import type { AdmissionCurrent } from "../admission/current.js";
 import { checkAdmissionDecision } from "../admission/gates.js";
 import { readAdmissionIntake, type AdmissionIntake } from "../admission/intake.js";
 import {
-  type AdmissionDecisionRecord, type AdmissionPolicyRecord, type ArchiveCandidateRecord,
-  type IncompleteCoverage,
+  type AdmissionDecisionRecord, type AdmissionPolicyRecord, type AdmissionRecord, type ArchiveCandidateRecord,
+  type IncompleteCoverage, parseAdmissionRecord,
 } from "../contracts/canonical/admission.js";
 import {
   checkPrivateAdmissionReplay, inspectPrivateAdmissionCoverage, recordPrivateAdmissionEvidence,
@@ -22,7 +22,7 @@ export interface VerifiedDecisionFacts {
   readonly privateFacts?: PrivateFindingGateFacts;
 }
 
-/** Outcomes that create archive records. This operation does not construct those effects yet. */
+/** Outcomes that create archive records. */
 export function createsArchiveEffect(decision: AdmissionDecisionRecord): boolean {
   const { disposition } = decision;
   const outcome = disposition.outcome === "superseded" ? disposition.replacement.outcome : disposition.outcome;
@@ -53,8 +53,15 @@ export async function verifyDecisionFacts(
     }
     privateFacts = await inspectPrivateAdmissionCoverage(tx, intake.operationRef, manifestPins(intake));
   }
+  // The gate needs the latest determination for the exact core scope, never an older allowance.
+  const body = (decision.disposition.outcome === "superseded" ? decision.disposition.replacement : decision.disposition) as
+    { readonly core?: { readonly scope: Parameters<AdmissionCurrent["latestAccess"]>[1];
+      readonly access: Parameters<AdmissionCurrent["checkPreviousDetermination"]>[2] } };
+  // A pinned allowance that is no longer current is a stale revision, whatever its result was.
+  if (body.core) state.checkPreviousDetermination(collectionId, body.core.scope, body.core.access);
+  const access = body.core ? state.latestAccess(collectionId, body.core.scope) ?? undefined : undefined;
   const result = checkAdmissionDecision({
-    decision, policy, candidate, intake, privateFacts, privateIncompleteCoverage, prior,
+    decision, policy, candidate, intake, privateFacts, privateIncompleteCoverage, prior, access,
   });
   if (!result.ok) throw new PersistenceError("invalid-record", "Admission decision did not pass its gates");
   return Object.freeze({ policy, candidate, prior, intake, privateFacts });
@@ -63,12 +70,14 @@ export async function verifyDecisionFacts(
 /** Save the private citations and exceptions for a decision that pins an intake. */
 export async function appendDecisionEvidence(
   tx: StoreTransaction,
-  rows: readonly { readonly revisionId: RevisionId }[],
+  rows: readonly { readonly revisionId: RevisionId; readonly recordType?: string }[],
   facts: VerifiedDecisionFacts,
   privateIncompleteCoverage: readonly IncompleteCoverage[],
 ): Promise<void> {
-  if (!facts.intake || rows.length !== 1) return;
-  await recordPrivateAdmissionEvidence(tx, rows[0].revisionId, facts.intake.operationRef,
+  // Archive rows may accompany the decision; the private citations belong to the decision row only.
+  const decision = rows.find(row => row.recordType === "admission-decision");
+  if (!facts.intake || !decision) return;
+  await recordPrivateAdmissionEvidence(tx, decision.revisionId, facts.intake.operationRef,
     manifestPins(facts.intake), privateIncompleteCoverage);
 }
 
@@ -85,4 +94,67 @@ export async function checkDecisionReplay(
   const candidate = (await admissionReader(reader).revision(row.record.candidate.candidateRevisionId))?.record;
   if (candidate?.recordType !== "archive-candidate" || !candidate.intake) return;
   await checkPrivateAdmissionReplay(reader as StoreTransaction, decisionRevisionId, privateIncompleteCoverage);
+}
+
+const CORE_DOES_NOT_IMPLY = ["rights", "authenticity", "integrity", "safety", "preservation", "retrievability"];
+const REGISTRY_DOES_NOT_IMPLY = ["file-possession", "file-availability", "rights", "authenticity", "integrity", "safety"];
+
+interface ArchiveBody {
+  readonly outcome: string;
+  readonly core?: { readonly archiveRecord: { archiveRecordId: string; archiveRecordRevisionId: string };
+    readonly intake: unknown; readonly scope: unknown; readonly access: unknown; readonly publicDownload: unknown;
+    readonly incompleteCoverage: unknown };
+  readonly registry?: { readonly archiveRecord: { archiveRecordId: string; archiveRecordRevisionId: string };
+    readonly scope: unknown; readonly files: unknown };
+  readonly permittedBy?: unknown;
+  readonly exclusions?: unknown;
+}
+
+/**
+ * Archive records a verified decision creates. Each is derived only from the
+ * decision's own pinned disposition, its candidate subject and its policy pin,
+ * so the operation writes exactly what the decision states.
+ */
+export function archiveEffectsOf(
+  decision: AdmissionDecisionRecord,
+  candidate: ArchiveCandidateRecord,
+  at: string,
+): readonly AdmissionRecord[] {
+  if (!createsArchiveEffect(decision)) return Object.freeze([]);
+  const { disposition } = decision;
+  const body = (disposition.outcome === "superseded" ? disposition.replacement : disposition) as unknown as ArchiveBody;
+  const outcome = body.outcome;
+  const base = {
+    schemaVersion: decision.schemaVersion, collectionId: decision.collectionId, disclosure: decision.disclosure,
+    candidate: decision.candidate, policy: decision.policy, subject: candidate.subject,
+    decision: { decisionId: decision.decisionId, decisionRevisionId: decision.revisionId, outcome }, createdAt: at,
+  };
+  const pin = (ref: { archiveRecordId: string; archiveRecordRevisionId: string }) =>
+    ({ archiveRecordId: ref.archiveRecordId, archiveRecordRevisionId: ref.archiveRecordRevisionId });
+  const dual = (archiveClass: string, ref: { archiveRecordId: string; archiveRecordRevisionId: string } | undefined) =>
+    outcome === "both" && ref ? [{ relation: "dual-representation", archiveClass, archiveRecord: pin(ref) }] : [];
+  const records: unknown[] = [];
+  if (body.core) {
+    const core = body.core;
+    records.push({
+      ...base, recordType: "core-archive-record", archiveClass: "core",
+      archiveRecordId: core.archiveRecord.archiveRecordId, revisionId: core.archiveRecord.archiveRecordRevisionId,
+      intake: core.intake, scope: core.scope, access: core.access, publicDownload: core.publicDownload,
+      incompleteCoverage: core.incompleteCoverage,
+      coverage: outcome === "partial"
+        ? { kind: "partial", permittedBy: body.permittedBy, exclusions: body.exclusions } : { kind: "stated-scope" },
+      links: dual("historical-registry", body.registry?.archiveRecord),
+      doesNotImply: CORE_DOES_NOT_IMPLY,
+    });
+  }
+  if (body.registry) {
+    const registry = body.registry;
+    records.push({
+      ...base, recordType: "registry-archive-record", archiveClass: "historical-registry",
+      archiveRecordId: registry.archiveRecord.archiveRecordId, revisionId: registry.archiveRecord.archiveRecordRevisionId,
+      scope: registry.scope, files: registry.files, links: dual("core", body.core?.archiveRecord),
+      doesNotImply: REGISTRY_DOES_NOT_IMPLY,
+    });
+  }
+  return Object.freeze(records.map(record => parseAdmissionRecord(structuredClone(record))));
 }

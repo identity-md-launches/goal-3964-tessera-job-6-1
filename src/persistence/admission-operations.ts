@@ -4,7 +4,7 @@ import { readAdmissionCurrent } from "../admission/current.js";
 import {
   validateAdmissionRecord, type AdmissionDecisionRecord, type IncompleteCoverage,
 } from "../contracts/canonical/admission.js";
-import { appendDecisionEvidence, checkDecisionReplay, createsArchiveEffect, verifyDecisionFacts } from "./admission-decisions.js";
+import { appendDecisionEvidence, archiveEffectsOf, checkDecisionReplay, verifyDecisionFacts } from "./admission-decisions.js";
 import { checkPublicAdmissionReferences, checkReplacementAuthority } from "./admission-curation.js";
 import { runAdmission } from "./admission-ledger.js";
 import {
@@ -92,13 +92,13 @@ export function createAdmissionOperations(
             authorized(candidate.submittedBy.actorId === context.actorId);
           }
 
-          // Archive-producing outcomes need their exact linked effects, which this operation does not construct yet.
-          valid(!createsArchiveEffect(decision));
           const facts = await verifyDecisionFacts(tx, state, decision, data.privateIncompleteCoverage ?? []);
-          await checkPublicAdmissionReferences(tx, [decision], context.operationRef);
+          const archives = archiveEffectsOf(decision, facts.candidate, context.at);
+          // Archive pins name revisions this operation creates, so they are local references.
+          await checkPublicAdmissionReferences(tx, [decision, ...archives], context.operationRef);
 
           return {
-            records: [decision],
+            records: [decision, ...archives],
             appendPrivate: async (writer, rows) => {
               await appendDecisionEvidence(writer, rows, facts, data.privateIncompleteCoverage ?? []);
             },

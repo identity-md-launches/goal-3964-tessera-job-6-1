@@ -1,0 +1,109 @@
+{
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "base": {
+    "commit": "041155b02966ef9fd45548c729a893211d680340",
+    "tree": "35bcdf9966b84b0db7e899870f8592387299f377"
+  },
+  "job6": {
+    "commit": "3a046f3e94b17fdabca11180d2457cbc52837a8b",
+    "overlayTree": "8a55a16a0813266f0831651023d6a5e122908c4a"
+  },
+  "admissionPassed": 274,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "admissionScope": "npm run check -- test/admission-*.test.mjs (memory and PGlite; live PostgreSQL 16/17/18 not run here)",
+  "cases": [
+    {
+      "row": 1,
+      "test": "§41.1 new upload and submission create no decision or archive"
+    },
+    {
+      "row": 2,
+      "test": "§41.2 Core pins every part and allowed scope and triggers download automatically"
+    },
+    {
+      "row": 3,
+      "test": "§41.3 Registry claims no files and keeps the intake visible"
+    },
+    {
+      "row": 4,
+      "test": "§41.4 both creates reciprocal links across distinct scopes"
+    },
+    {
+      "row": 5,
+      "test": "§41.5 public source and high downloads still permit decline"
+    },
+    {
+      "row": 6,
+      "test": "§41.6 publisher disappearance records loss risk without transferring rights"
+    },
+    {
+      "row": 7,
+      "test": "§41.7 popularity alone leaves significance open"
+    },
+    {
+      "row": 8,
+      "test": "§41.8 unavailable historic files enter Registry without intake"
+    },
+    {
+      "row": 9,
+      "test": "§41.9 partial accounts for an excluded"
+    },
+    {
+      "row": 10,
+      "test": "§41.10 unknown access blocks Core and leaves the candidate open"
+    },
+    {
+      "row": 11,
+      "test": "§41.11 conflicting authenticity evidence and uncertainty survive the decision"
+    },
+    {
+      "row": 12,
+      "test": "§41.12 integrity mismatch stays separate from the reference fingerprint"
+    },
+    {
+      "row": 13,
+      "test": "§41.13 a storage receipt alone proves neither admission nor retrievability"
+    },
+    {
+      "row": 14,
+      "test": "§41.14 an effective policy change requires explicit new review and preserves the old pin"
+    },
+    {
+      "row": 15,
+      "test": "§41.15 reconsideration links new review and evidence to the decline and rejects a stale prior"
+    },
+    {
+      "row": 16,
+      "test": "§41.16 recusal requires an authorized designated replacement"
+    },
+    {
+      "row": 17,
+      "test": "§41.17–18 (denied) supersedes an exact-scope allowance under another ID"
+    },
+    {
+      "row": 18,
+      "test": "§41.17–18 (restricted) supersedes an exact-scope allowance under another ID"
+    },
+    {
+      "row": 19,
+      "test": "§41.19 one operator's deletion request preserves admission evidence and leaves independent copies unresolved"
+    },
+    {
+      "row": 20,
+      "test": "§41 row 20: lost database COMMIT reply recovers the durable decision through status"
+    }
+  ],
+  "check": {
+    "exitCode": 1,
+    "tests": 2229,
+    "pass": 2226,
+    "fail": 3,
+    "skipped": 0,
+    "failures": [
+      "✖ public service publishes only the real reader's disposition and exact manifest hashes",
+      "✖ test/intake-session.test.mjs",
+      "✖ pg client on the real driver: a silent active statement ends at the lease deadline"
+    ]
+  }
+}

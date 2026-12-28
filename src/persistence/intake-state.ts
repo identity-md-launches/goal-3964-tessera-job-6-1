@@ -720,7 +720,8 @@ const admissionApi: IntakeAdmissionApi = Object.freeze({
   },
   async evidence(tx: object, decisionRevisionId: string) {
     const key = token(decisionRevisionId, "decision revision");
-    return queue(tx, true, (backend) => backend.admission(false, async (rows) => {
+    // A read: replays check stored evidence on a read snapshot too.
+    return queue(tx, false, (backend) => backend.admission(false, async (rows) => {
       const text = await rows.evidence(key);
       return text === null ? null : parse<{ [name: string]: JsonValue }>(text);
     }));
