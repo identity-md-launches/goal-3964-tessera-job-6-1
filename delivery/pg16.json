@@ -1,0 +1,22 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "major": 16,
+  "observedSqlVersion": "unavailable: embedded PostgreSQL 16 initdb rejected sandbox UID 995",
+  "commands": [
+    "node work/rebuild.mjs --check-files",
+    "node work/rebuild.mjs",
+    "npm install --prefix test/scratch/pg16 embedded-postgres@19.0.0-beta.20",
+    "npm rebuild --prefix test/scratch/pg16 @embedded-postgres/linux-x64",
+    "node test/scratch/start-pg16.mjs (blocked by initdb: could not look up effective user ID 995)"
+  ],
+  "admissionPassed": 274,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "overall": { "passed": 274, "failed": 0, "skipped": 0 },
+  "failures": [],
+  "limitations": [
+    "The frozen integration admission suite reported 274 passed, 0 failed, 0 skipped on memory and PGlite.",
+    "A real PostgreSQL 16 server could not start in this sandbox because initdb cannot resolve managed UID 995; no PostgreSQL SQL version was observed."
+  ]
+}
