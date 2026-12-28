@@ -1,0 +1,179 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "nonAuthor": true,
+  "authorship": "I authored no product or test file of this goal. I independently reviewed the frozen product and wrote temporary review probes only under test/scratch. The only repository deliverable is delivery/review-views.json.",
+  "scope": "Reviewed the 76-file parent diff across schema, canonical rules, gates, public and private intake, authority, transactions and retries, both adapters, archive validation and restore, discovery, search, inspect, tests and PostgreSQL registration. Focused on individual public and sealed exceptions, access history, linkage and disclosure. Prior statuses describe the exact first-round reproductions. Related cases have separate findings below.",
+  "checks": [
+    {
+      "command": "git fetch --depth 1 for each pinned commit in test/scratch/pins, git show -s --format='%H %T' FETCH_HEAD, git checkout 041155b, git checkout 3a046f3 -- src schemas test, git write-tree",
+      "result": "Exit 0. Base 041155b02966ef9fd45548c729a893211d680340 tree 35bcdf9966b84b0db7e899870f8592387299f377. Job 6 3a046f3e94b17fdabca11180d2457cbc52837a8b raw tree fb569a97f82672c5e62fde54b9aedd2c3f29db1c. Overlay tree 8a55a16a0813266f0831651023d6a5e122908c4a."
+    },
+    {
+      "command": "node work/rebuild.mjs",
+      "result": "Exit 0. Checksums, ref and parent verified. Bundle checkout and patch index each reproduced 0cf85c386d122a898e7d742ce9324fd3b07abb8e. Subsequent product checks ran in test/scratch/frozen."
+    },
+    {
+      "command": "git show -s --format='%H %T %P %B' HEAD && git diff --check HEAD^ HEAD && git diff --exit-code HEAD --",
+      "result": "Exit 0. One pinned parent, Finish Archive Admission, no trailers, no tracked edits. Parent diff has 13115 insertions and 108 deletions."
+    },
+    {
+      "command": "npm install --prefix runtime --ignore-scripts --no-audit --no-fund node-linux-x64@24.21.0 npm@11.19.0 (scratch), npm ci --offline --ignore-scripts --no-audit --no-fund && npm run build",
+      "result": "Exit 0. Node 24.21.0 and npm 11.19.0 for product checks. Dependencies from vendor/npm."
+    },
+    {
+      "command": "node --test --test-concurrency=2 test/admission-*.test.mjs",
+      "result": "Exit 0. 334 passed, 0 failed, 0 skipped. Includes the one versus four sealed gap comparison for Core and partial, lost reply, concurrency and rollback tests."
+    },
+    {
+      "command": "node --test test/scratch/probe.mjs",
+      "result": "Exit 0 after correcting a scratch import to use admission-curation.js. 6 passed, 0 failed, 0 skipped. Independent services on memory and PGlite using the frozen fixture builders. Replayed L1-L5 and V1-V3. After restore the Core view retained its allowance pin and showed the later restriction. Following its limit-one cursor returned the reciprocal Registry link after the decision link."
+    },
+    {
+      "command": "node_modules/.bin/tsc --ignoreConfig --strict --noEmit --module nodenext --types node test/scratch/types.mts",
+      "result": "Exit 0. L6 consumer against emitted declarations."
+    },
+    {
+      "command": "node --test test/scratch/more.mjs",
+      "result": "Exit 0. 8 passed, 0 failed, 0 skipped. Probes record observed behavior including defects. Both adapters refused missing, duplicated and wrong-clause sealed exceptions and a missing public gap. Two public plus two sealed gaps with valid exceptions succeeded. No seeded private IDs, detail or justification appeared in the ordinary archive, restored search or either admission CLI view. Also tested copied prose, pending replacements and changed private retries."
+    },
+    {
+      "command": "node --test test/scratch/compare.mjs",
+      "result": "Exit 0. 4 passed, 0 failed, 0 skipped. Confirmed the timestamp disclosure on both adapters. Type, head, history and revision resolved all nine admission types before and after restore, including a dual decision with assessment, review and later reassessment. Intake head and inbound decision link remained discoverable."
+    },
+    {
+      "command": "node --test test/scratch/cli.mjs",
+      "result": "Exit 0. 1 passed, 0 failed, 0 skipped. Confirmed ordinary inspect exit 0 before admission and four store errors after Core. Admission-mode controls succeeded."
+    },
+    {
+      "command": "node_modules/.bin/tsc --ignoreConfig --strict --noEmit --module nodenext --types node test/scratch/reader.mts",
+      "result": "Exit 2. TS2367 in test/scratch/reader.mts at 3:49, 4:5, 5:5 and 6:52 for archive, head, revision and list results respectively. See R2-V7."
+    }
+  ],
+  "prior": [
+    {
+      "id": "L1",
+      "status": "fixed",
+      "evidence": "Allowed all 13 multipart entries, then attempted a first denied complete-intake determination with the verified pin, counts and digest. Both adapters returned conflict/stale-revision. A later linked entries restriction governed the restored dual Core view."
+    },
+    {
+      "id": "L2",
+      "status": "fixed",
+      "evidence": "Declined, requested reassessment of decision one, then declined again with the correct prior. Decision three citing decision two but the first request returned conflict/stale-revision. Export still succeeded on both adapters."
+    },
+    {
+      "id": "L3",
+      "status": "fixed",
+      "evidence": "Using a held restricted Finding revision as the determination's own revision returned invalid/invalid-record. The real determination succeeded. No held revision or Finding ID in the export, restored search or admission inspect output."
+    },
+    {
+      "id": "L4",
+      "status": "fixed",
+      "evidence": "A granted second curator recorded a matching review recusing the first and designating the second. The first curator's decline with that review pinned and empty decision recusals returned denied on both stores. See R2-V4 for omitted reviews and pending assignments."
+    },
+    {
+      "id": "L5",
+      "status": "fixed",
+      "evidence": "After a multipart Core decision, inspect --archive DIR --admission --type admission-decision --limit 1 printed the decision revision just as limit 25 did. No false absence on the dual case either."
+    },
+    {
+      "id": "L6",
+      "status": "fixed",
+      "evidence": "The independent strict consumer narrowed decide to succeeded and compared receipt tags, then narrowed public discover items with 'record' in row and compared to admission-decision. Both compiled. See R2-V7 for other reader types."
+    },
+    {
+      "id": "V1",
+      "status": "fixed",
+      "evidence": "With a held SEALED_CANARY_REPRO_941 detail on the candidate intake, copying it verbatim into the decline rationale returned invalid/invalid-record. Subsequent export and restored output were clean. See R2-V1 through R2-V3 for other disclosure paths."
+    },
+    {
+      "id": "V2",
+      "status": "fixed",
+      "evidence": "After authorized export and import into an empty store, the identical publishPolicy returned replayed true and the full original receipt. Changing the title conflicted. See R2-V6 for decisions with private input."
+    },
+    {
+      "id": "V3",
+      "status": "fixed",
+      "evidence": "After import, searchAdmission with recordType admission-decision and limit 1 found the decision at sequence 10 despite preceding nonmatches. The corresponding CLI returned the same revision."
+    }
+  ],
+  "findings": [
+    {
+      "id": "R2-V1",
+      "severity": "high",
+      "title": "A decision can publish another intake's held scanner details",
+      "file": "src/persistence/admission-curation.ts",
+      "line": 122,
+      "reproduction": "In one store use publishIntake twice with distinct operation references. Give the first sealed detail PRIVATE_FIELD_90984 and restricted detail RESTRICTED_TOKEN_1924583. Give the second a different seal. Publish policy and submit decisionSet('declined', {run: second}).candidate. Put both first-intake strings in the decline rationale. Both adapters accepted decide and export. After import, discover by decision head returned the exact rationale. Summary search omitted it. test/support/admission/r2-prose.mjs:110 explicitly expects this intake-local filtering for other writes.",
+      "impact": "The caller must know the wording. A valid reference to the second intake limits the private comparison to that operation, allowing exact sealed and restricted content into public history even while both seals remain held.",
+      "recommendedDisposition": "Block release. Apply a store-wide disclosure check for distinctive protected text or require reviewed publication across intake boundaries. Reverse the cross-intake canary expectation and verify exported bytes and restored discovery."
+    },
+    {
+      "id": "R2-V2",
+      "severity": "high",
+      "title": "Timestamp-shaped sealed text bypasses the same-intake rationale check",
+      "file": "src/persistence/admission-private.ts",
+      "line": 57,
+      "reproduction": "Seed a sealed scanner detail of 2037-06-30T08:04:27.913Z. Publish policy and submit the same intake's candidate. A decline rationale containing Detail followed by that timestamp is rejected. Use only the timestamp as the rationale. Both adapters accept, export contains the value and restored discovery by type returns it verbatim.",
+      "impact": "The IDENTITY exclusion applies to string values regardless of field. Even a direct copy of a complete held detail into an author-controlled field can become public.",
+      "recommendedDisposition": "Block release. Exempt only schema-bound identity and timestamp fields by path. Check rationale and all other free text regardless of its shape."
+    },
+    {
+      "id": "R2-V3",
+      "severity": "high",
+      "title": "A private coverage justification can be duplicated in public prose",
+      "file": "src/persistence/admission-operations.ts",
+      "line": 118,
+      "reproduction": "Publish an intake with sealedGaps 1. Publish policy, submit and determine allowed. Supply the held gap's exact ID and revision, limited clause, incomplete coverage and a distinctive private statement ending PRIVATE_REASON_78131. Set the Core rationale to that statement as well. Both adapters accepted. Export contained the statement and restored discovery by decision revision returned it.",
+      "impact": "The public check sees the derived records and held Finding payloads. It never compares the separate private exception statement. A copied justification becomes part of immutable public history without disclosing its structured pin.",
+      "recommendedDisposition": "Block release. Compare public author-controlled text with the private justifications in the transaction and protect stored private reasons against subsequent republication. Test exact distinctive copies and ordinary clean decisions."
+    },
+    {
+      "id": "R2-V4",
+      "severity": "high",
+      "title": "A recorded recusal can be omitted and a cited pending replacement can be ignored",
+      "file": "src/persistence/admission-operations.ts",
+      "line": 50,
+      "reproduction": "Repeat L4 with the same candidate revision, policy and scope. After the cited decline is denied, submit the original decline with reviews empty and a fresh operation reference. The recused curator succeeds and export succeeds. Separately record a review with another actor recused and replacement kind pending. Cite that review in a decline. Repeating its recusal in the decision is invalid, but clearing only decision.recusals succeeds on both adapters.",
+      "impact": "The deciding actor controls which assignments are checked. Even for a cited review, checkReplacementAuthority checks designated actors but misses the pending outcome restriction in canonical/admission/rules.ts:167. A final outcome can be recorded with an unresolved assignment.",
+      "recommendedDisposition": "Block release. Resolve applicable assignments in the transaction independently of optional citations. Enforce pending outcome restrictions and require a recorded replacement or resolution for the scope."
+    },
+    {
+      "id": "R2-V5",
+      "severity": "high",
+      "title": "Ordinary inspect queries fail on archives containing admission rows",
+      "file": "src/cli/inspect.ts",
+      "line": 113,
+      "reproduction": "Export a multipart intake and run node dist/cli/inspect.js --archive DIR --type intake-disposition --json. Exit 0. Add policy, candidate, allowance and Core decision, then export again. The same query, --subject INTAKE_ID, --revision DECISION_REV and --incoming --subject DECISION_ID each exit 5 with store-error. Adding --admission to the type search succeeds. Reproduced on a dual archive too.",
+      "impact": "fromArchive appends the whole archive using generic appendRevisions. memory-store.ts:139 rejects admission rows before discovery. Valid archives lose ordinary access to intake, head, revision and linked history even for unrelated records.",
+      "recommendedDisposition": "Block release. Use the validated restoreArchive path for ordinary archive queries too. Keep the generic writer closed. Exercise existing CLI queries against a nonempty mixed archive."
+    },
+    {
+      "id": "R2-V6",
+      "severity": "high",
+      "title": "Restored replay accepts removal of private coverage as an identical request",
+      "file": "src/persistence/admission-ledger.ts",
+      "line": 99,
+      "reproduction": "Commit Core with two public and two sealed gaps and two private exceptions. On the original store identical decide replays and removing privateIncompleteCoverage or passing [] conflicts. Export and import into an empty store. Retry with identical actor, grant, operation reference and record. The two original exceptions now return partial/incomplete. Omitting them or sending [] returns succeeded with replayed true and the original receipt on both adapters.",
+      "impact": "The fallback reconstructs the expected envelope from the retry itself. An imported public receipt cannot establish that the private input was empty. It acknowledges changed input as identical, although it appends no extra rows.",
+      "recommendedDisposition": "Block release. Recover protected request identity through an authorized private recovery path. Where equality is unknowable return incomplete consistently for affected operations, including omissions. Keep private presence, counts and digests out of public archives."
+    },
+    {
+      "id": "R2-V7",
+      "severity": "medium",
+      "title": "Archive and direct store reader declarations still exclude admission data",
+      "file": "src/persistence/contracts.ts",
+      "line": 657,
+      "reproduction": "In a strict NodeNext consumer of dist/persistence/index.js compare readArchive(a).revisions tags to core-archive-record, (await db.head(id))?.recordType to archive-candidate, (await db.revision(rev))?.recordType to admission-decision and listRevisions tags to admission-review. Each comparison raises TS2367. See StoreReader lines 541-549 as well.",
+      "impact": "These public reads return admission data at runtime. Consumers can compile an incomplete exhaustive switch or must cast to handle valid archive rows. The L6 fix covers discover and receipts.",
+      "recommendedDisposition": "Widen ArchiveContents and structural read results to accurately typed public ledger rows and heads. Retain separate canonical-only generic write inputs and compile these reader examples."
+    }
+  ],
+  "verdict": "Hold release of 543666c34617e77e80f4edbb598c2b8c3706871d. All nine exact earlier reproductions are fixed. Six high and one medium finding remain. Repair and independently recheck the next frozen commit.",
+  "limitations": [
+    "Executed memory and PGlite locally. Live PostgreSQL 16, 17 and 18 and the full offline release check belong to separate targets. No hosted CI claim.",
+    "Review used the supplied task, pinned code, schemas and available tests. No separate full Contract 3 text was present in the frozen checkout. This is a diff review and targeted behavioral verification, not a proof of all possible histories.",
+    "Temporary probes are excluded from delivery. Reproduction steps use test/support/admission/fixtures.mjs builders with issued grants. Disclosure probes deliberately copied known synthetic private strings. They do not demonstrate extraction of unknown data. Ordinary seeded controls kept private IDs and counts out of the views tested."
+  ]
+}
