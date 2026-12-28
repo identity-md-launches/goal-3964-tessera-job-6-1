@@ -65,6 +65,13 @@ FROM tessera_intake_sealed WHERE canonical IS NOT NULL
 AND seal_id IN (SELECT value FROM json_array_elements_text($1::text::json))`, [JSON.stringify(sealIds)]))
         .map((row) => ({ sealId: row.seal_id, digest: row.digest, text: row.canonical }));
     },
+    async hasHeldRevision(revisionIds) {
+      const [row] = await session.query<{ held: boolean }>(`SELECT EXISTS (
+SELECT 1 FROM tessera_intake_sealed WHERE canonical IS NOT NULL
+AND canonical::json->'payload'->>'revisionId' IN (SELECT value FROM json_array_elements_text($1::text::json))
+) AS held`, [JSON.stringify(revisionIds)]);
+      return row.held;
+    },
     sealDigest: (sealId) => one(session, "SELECT digest AS value FROM tessera_intake_sealed WHERE seal_id = $1", [sealId]),
     async putSeal(sealId, releaseMs, digest, text) {
       await session.query("INSERT INTO tessera_intake_sealed (seal_id, release_ms, digest, canonical) VALUES ($1, $2, $3, $4)",
@@ -97,6 +104,7 @@ const ABSENT: IntakeRows = {
   clearFiles: async () => { throw refused(); },
   heldSeals: async () => [],
   sealTexts: async () => [],
+  hasHeldRevision: async () => false,
   sealDigest: async () => { throw refused(); },
   putSeal: async () => { throw refused(); },
   takeDue: async () => { throw refused(); },

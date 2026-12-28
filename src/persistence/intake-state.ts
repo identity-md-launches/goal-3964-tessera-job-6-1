@@ -121,6 +121,8 @@ export interface IntakeRows {
   heldSeals(prefix: string): Promise<string[]>;
   /** Held seals by id, in any order. Only this module reads the texts, and only to derive citations. */
   sealTexts(sealIds: readonly string[]): Promise<{ readonly sealId: string; readonly digest: string; readonly text: string }[]>;
+  /** Whether any proposed revision is reserved by a still held payload, across all intakes. */
+  hasHeldRevision(revisionIds: readonly string[]): Promise<boolean>;
   /** The content digest of a seal, sealed or already consumed. Never its payload. */
   sealDigest(sealId: string): Promise<string | null>;
   putSeal(sealId: string, releaseMs: number, digest: string, text: string): Promise<void>;
@@ -170,8 +172,8 @@ export function bindIntakeState<H extends object>(handle: H, backend: IntakeBack
 /**
  * Resolves when every helper call made on the handle so far has finished, whether or
  * not its caller waited for it. A store awaits this before it commits, so a helper is
- * never cut in half by the end of its transaction. Rejects only when private decision
- * evidence could not be written: a caller that swallowed that error must not commit.
+ * never cut in half by the end of its transaction. Rejects when a required admission
+ * check or evidence write failed: a caller that swallowed that error must not commit.
  */
 export async function intakeCallsSettled(handle: object): Promise<void> {
   const bound = bindings.get(handle);
@@ -652,6 +654,8 @@ export type WithheldCoverage = WithheldFinding & { readonly entryKey: string | n
 
 /** The helpers attached to claimIntake as `claimIntake.admission`. Writer transactions only. */
 export interface IntakeAdmissionApi {
+  /** Refuse a public revision collision with a held Finding, without revealing its identity. Writer transactions only. */
+  checkRevisionsAvailable(tx: object, revisionIds: readonly string[]): Promise<void>;
   /** Citations of the Findings of one intake that are still sealed, ordered by Finding id. */
   withheld(tx: object, operationRef: string): Promise<readonly WithheldFinding[]>;
   /** Include the file key only for matching observations to coverage summaries. */
@@ -698,6 +702,15 @@ async function withheldFindings(tx: object, operationRef: string,
 
 const admissionApi: IntakeAdmissionApi = Object.freeze({
   required,
+  async checkRevisionsAvailable(tx: object, revisionIds: readonly string[]) {
+    const ids = revisionIds.map(id => token(id, "revision"));
+    // A failed guard must abort even if an internal caller catches its error.
+    await required(tx, () => on(tx, true, async (rows) => {
+      if (await rows.hasHeldRevision(ids)) {
+        throw new PersistenceError("invalid-record", "Invalid admission record set or reference");
+      }
+    }));
+  },
   withheldCoverage: withheldFindings,
   async withheld(tx: object, operationRef: string) {
     const rows = await withheldFindings(tx, operationRef);
@@ -1125,6 +1138,20 @@ export function memoryIntakeBackend(read: () => MemoryIntakeState, write?: () =>
         const seal = seals.get(sealId);
         return seal?.text == null ? [] : [{ sealId, digest: seal.digest, text: seal.text }];
       });
+    },
+    async hasHeldRevision(revisionIds) {
+      const ids = new Set(revisionIds);
+      for (const seal of read().seals.values()) {
+        if (seal.text === null) continue;
+        const { payload } = parse<SealedIntakeFinding>(seal.text);
+        // sealIntakeFinding also accepts opaque JSON. Only an object's own
+        // revisionId reserves a revision; prose and unrelated pins do not.
+        if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+          const revisionId: unknown = Object.getOwnPropertyDescriptor(payload, "revisionId")?.value;
+          if (typeof revisionId === "string" && ids.has(revisionId)) return true;
+        }
+      }
+      return false;
     },
     async sealDigest(sealId) {
       return read().seals.get(sealId)?.digest ?? null;

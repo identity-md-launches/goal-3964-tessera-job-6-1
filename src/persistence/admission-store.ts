@@ -11,6 +11,7 @@ import {
   type StoredRevision, type StoreReader, type StoreTransaction,
 } from "./contracts.js";
 import { canonicalDigest, canonicalize } from "./jcs.js";
+import { claimIntake } from "./intake-state.js";
 import { admissionReferences } from "./references.js";
 
 export const STORE_SUBJECT_FIELDS = Object.freeze({ ...SUBJECT_FIELDS, ...ADMISSION_SUBJECT_FIELDS });
@@ -179,6 +180,9 @@ export async function appendAdmissionRecords(tx: StoreTransaction, operationRef:
     subjects.add(id);
   }
   const reader = admissionReader(tx);
+  // Held Findings do not appear in existingRevisions. Guard every proposed
+  // revision, including derived archives, while the store's writer lock is held.
+  await claimIntake.admission.checkRevisionsAvailable(tx, [...batch.keys()]);
   if ((await tx.existingRevisions([...batch.values()].map(r => r.revisionId))).size) {
     throw new PersistenceError("revision-exists", "Admission revision already exists");
   }
