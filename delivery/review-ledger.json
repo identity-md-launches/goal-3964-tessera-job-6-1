@@ -1,0 +1,121 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "nonAuthor": true,
+  "authorship": "Independent review. I did not author, integrate or freeze any part of the product. I wrote only review material and disposable checks.",
+  "scope": "Entire 58-file frozen diff against its sole parent, including schema, contracts, operations, intake verification, private state, memory and PostgreSQL adapters, archive, discovery, inspect and test changes. Reviewed against Job 6.1, Job 6 (71131bff-87d6-4777-b036-b36ccfd61b09) and Contract 3 §§28–43, including the 20 cases in §41.",
+  "verdict": "Hold release. The frozen commit permits stale access, inconsistent history and a restricted identifier in public output. Fix the high-severity findings, add regression tests, then freeze and independently review the replacement.",
+  "checks": [
+    {
+      "command": "node work/compose.mjs",
+      "result": "Verified parent tree 35bcdf9966b84b0db7e899870f8592387299f377, Job 6 commit 3a046f3e94b17fdabca11180d2457cbc52837a8b and tree fb569a97f82672c5e62fde54b9aedd2c3f29db1c. The initial overlay matched 8a55a16a0813266f0831651023d6a5e122908c4a and the final composition matched the frozen tree."
+    },
+    {
+      "command": "node work/rebuild.mjs",
+      "result": "Passed including SHA256SUMS. Bundle checkout and separately applied patch both rebuilt bc717bd0e8a115e2d0c71beebec5fd03ba4779f7."
+    },
+    {
+      "command": "cd test/scratch/frozen && git bundle verify ../../../delivery/tessera-job-6.1.bundle && git log -1 --format='%H %T %P %B' && git diff --stat HEAD^ HEAD && git diff --check HEAD^ HEAD",
+      "result": "Passed. One parent, no attribution trailers. 58 files, 11451 insertions and 100 deletions. No old test file edited. Reviewed the changed paths in the detached bundle checkout."
+    },
+    {
+      "command": "cd test/scratch/frozen && npm run install:offline && npm run build && node --test --test-concurrency=2 test/admission-*.test.mjs",
+      "runtime": "Node 24.21.0, npm 11.19.0, vendor/npm",
+      "result": "Offline install and TypeScript build succeeded. Supplied admission tests passed, including memory and PGlite.",
+      "pass": 274,
+      "fail": 0,
+      "skip": 0
+    },
+    {
+      "command": "cd test/scratch/frozen && node --test ../probe.mjs",
+      "result": "Exit 1. Five additional expected-behavior checks each failed on both memory and PGlite. Scratch-only reproductions are described in L1–L5. Each used the frozen test/support/admission/fixtures.mjs helpers, a fresh store, collections(), clock AT, publishIntake and the authorized service handlers. Restore destinations were fresh memory stores.",
+      "pass": 0,
+      "fail": 10,
+      "skip": 0
+    },
+    {
+      "command": "cd test/scratch/frozen && node_modules/.bin/tsc --ignoreConfig --strict --skipLibCheck --noEmit --target es2024 --module nodenext ../consumer.mts",
+      "result": "Exit 2. Two TS2367 diagnostics at consumer.mts lines 4 and 6 against the generated declarations. See L6."
+    }
+  ],
+  "operationTrace": [
+    "createAdmissionCuration provides publishPolicy, submit, assess, review, determine and reassess. createAdmissionOperations provides decide, withdraw and status. Both factories take store, authorizer and optional clock and limits. Writes take actor, capability and a request with operationRef and record. Decisions may also include privateIncompleteCoverage.",
+    "createAuthorizer snapshots separate single-action grants per collection. Tessera Core decide and determine require its designated authority. Withdrawal checks the original submitter. The generic writer rejects admission rows and the public persistence index does not export the append helper.",
+    "runAdmission snapshots the request, checks authorization, then rechecks identity and grant inside the serialized writer. Replay checks actor, private claim digest, public receipt and settlement before fresh validation. The digest covers action, collection, operation reference, actor and full request. Decision replay also compares stored private exceptions. A completed callback with a lost reply triggers a read-back.",
+    "Fresh operations claim the reference, evaluate heads and gates, append revisions, save private decision evidence, append one event per revision and the receipt, then settle the claim in the same transaction. PostgreSQL takes its exclusive writer lock before reading current state. Supplied tests exercised expiry, stale heads, private input changes, rollback, contention and lost replies. The failures below involve accepted inputs and inconsistent validation across paths.",
+    "The §41 scenarios are distributed across outcomes.mjs (1–9 and 13), history.mjs (10–12 and 14–19) and atomicity.mjs (20) in test/support/admission. Cases 16 and 18 need the cross-record and equivalent-scope checks below."
+  ],
+  "limitations": [
+    "This review ran the focused admission suite. The full offline suite and live PostgreSQL 16, 17 and 18 runs belong to separate batch targets. PGlite results do not establish live multi-client behavior. No hosted CI claim.",
+    "The additional tests and TypeScript consumer were disposable scratch files. The reproductions below use synthetic fixtures. The restricted identifier case requires a caller who already knows that identifier."
+  ],
+  "findings": [
+    {
+      "id": "L1",
+      "severity": "high",
+      "title": "Equivalent full-package scopes retain conflicting access heads",
+      "file": "src/admission/current.ts",
+      "line": 14,
+      "related": ["src/admission/current.ts:44", "src/contracts/canonical/admission/rules.ts:289", "src/persistence/admission-decisions.ts:61", "src/admission/views.ts:205", "src/persistence/admission-archive.ts:183"],
+      "reproduction": "Publish a 13-entry multipart intake, policy and candidate. Allow all entries using decisionSet('core', {run}).determination. Next determine denied with serial 2 and kind complete-intake using the same intake, first manifest, partsDigest, partCount and entryCount. The service accepts this as a first determination without a predecessor. Decide Core using the original entries allowance. The write and export succeed and getArchiveRecord returns latestAccess.result allowed.",
+      "impact": "The two encodings cover exactly the same files. Bucketing and equality separate them by representation, so a newer D-08 denial fails to govern the operation or public view. This contradicts Job 6.1 item 3 and §§37 and 41.18.",
+      "recommendedDisposition": "Block release. Resolve both encodings to a common identity using verified membership, or enforce one encoding for a whole intake. Use the same rule for predecessor checks, decisions, archive validation and reads. Test both directions, including restricted and genuinely distinct subsets."
+    },
+    {
+      "id": "L2",
+      "severity": "high",
+      "title": "A stale reassessment can make the committed ledger unexportable",
+      "file": "src/persistence/admission-decisions.ts",
+      "line": 46,
+      "related": ["src/persistence/admission-store.ts:112", "src/persistence/admission-archive.ts:173"],
+      "reproduction": "Decline candidate A, open reassessment R for that first decision, then record a second decline citing the first. Export succeeds. Record a third decline with prior pointing to the second decision but prior.reassessment pointing to R. Use fresh decision IDs and operation references throughout. The third decide succeeds. exportArchive now returns invalid with archive-invalid.",
+      "impact": "The writer verifies the current prior and the reassessment's candidate independently. Only the archive verifier requires R to concern that same prior decision. A single accepted mismatch prevents export of the entire history.",
+      "recommendedDisposition": "Block release. Resolve the optional reassessment inside the writer and match its decision ID and revision to the checked prior. Share the invariant with archive validation. Assert refusal with unchanged counts and successful export after refusal."
+    },
+    {
+      "id": "L3",
+      "severity": "high",
+      "title": "A restricted Finding revision can be reused as a public admission revision",
+      "file": "src/persistence/admission-curation.ts",
+      "line": 56,
+      "related": ["src/persistence/admission-store.ts:182", "test/admission-curation.test.mjs:233"],
+      "reproduction": "Use publishIntake(store, {sealed:true, restricted:true}). Set a valid determination's own revisionId to run.findings.restricted[0].revisionId and submit it with the determine grant. The write succeeds. Export and restore succeed. The exact held revision appears in the archive, restored searchAdmission items and inspect --archive <dir> --admission --json.",
+      "impact": "Local revision IDs are exempt from the public reference check. The append check considers only public revisions. A caller who knows a held ID can publish it in a structured field and occupy the revision needed for later release. The probe did not discover an unknown ID or expose the payload.",
+      "recommendedDisposition": "Block release. Keep private reservations for held revision IDs or allocate disjoint identifiers. Reject collisions atomically without returning private identifiers. Exercise every proposed revision, including derived archive rows, through export, restore and inspect."
+    },
+    {
+      "id": "L4",
+      "severity": "high",
+      "title": "A decision can disregard the recusal in its own cited review",
+      "file": "src/persistence/admission-operations.ts",
+      "line": 86,
+      "related": ["src/persistence/admission-curation.ts:38", "src/persistence/admission-curation.ts:121", "src/persistence/admission-store.ts:114"],
+      "reproduction": "Configure two granted curators A and B in the non-Core collection. B records a review explicitly recusing A and designating B for the decision scope. A submits a decline citing that review for the same candidate revision and policy, with decision.recusals empty. decide succeeds on both adapters.",
+      "impact": "The authority check consults only the new decision's self-reported recusals. A valid collection grant lets a recused actor decide despite the documented replacement for this scope. The supplied §41.16 case repeats the recusal in the decision itself.",
+      "recommendedDisposition": "Block release. Resolve applicable recorded recusals and designations in the transaction, including cited reviews. Require a recorded change of assignment before accepting the recused actor. Test that the properly granted replacement can decide."
+    },
+    {
+      "id": "L5",
+      "severity": "medium",
+      "title": "Inspect reports a missing decision on an empty intermediate page",
+      "file": "src/cli/inspect.ts",
+      "line": 205,
+      "related": ["src/admission/views.ts:161"],
+      "reproduction": "Export a successful Core admission after a multipart intake. Run node dist/cli/inspect.js --archive <dir> --admission --type admission-decision --limit 1. Text output says 'not in this store' alongside nextCursor seq:1. The same query with limit 25 shows the decision.",
+      "impact": "The query limits raw revisions before filtering. The CLI turns an empty slice into a false store-wide absence statement, which can mislead operators about recorded decisions.",
+      "recommendedDisposition": "Report an empty page with a continuation, or page by matching revisions. Reserve an absence claim for an exhausted search that established it. Add a nonempty archive regression."
+    },
+    {
+      "id": "L6",
+      "severity": "medium",
+      "title": "Public TypeScript receipt and discovery types exclude admission rows",
+      "file": "src/persistence/admission-ledger.ts",
+      "line": 161,
+      "related": ["src/persistence/contracts.ts:368", "src/persistence/contracts.ts:384", "src/persistence/discovery.ts:180", "src/persistence/index.ts:30"],
+      "reproduction": "Import discover, StoreReader and AdmissionOperations from dist/persistence/index.js. Narrow Awaited<ReturnType<AdmissionOperations['decide']>> to succeeded and compare a receipt revision's recordType to 'admission-decision'. Also call discover(reader, {kind:'type', recordType:'admission-decision'}) and compare row.recordType after narrowing with 'record' in row. Both comparisons produce TS2367.",
+      "impact": "The runtime returns admission types while public declarations tell consumers those values are impossible. The widened discoverStore result is narrowed by a cast in the public wrapper. The receipt construction also casts away the actual type.",
+      "recommendedDisposition": "Expose accurate read and receipt unions or typed overloads while keeping generic write inputs closed. Compile a consumer against emitted declarations as a regression check."
+    }
+  ]
+}
