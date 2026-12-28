@@ -1,7 +1,8 @@
 /** Internal writer for authorized admission services. */
 import type { AdmissionRecord } from "../contracts/canonical/admission.js";
+import { admissionRow } from "./admission-archive.js";
 import {
-  admissionPreviousRevisionOf, admissionSubjectIdOf, appendAdmissionRecords, type AdmissionRevision,
+  admissionPreviousRevisionOf, admissionReader, admissionSubjectIdOf, appendAdmissionRecords, type AdmissionRevision,
 } from "./admission-store.js";
 import {
   ADMISSION_ACTIONS, COLLECTION_ID_PATTERN, HISTORY_EVENT_TYPE, OPERATION_REF_PATTERN, PersistenceError,
@@ -63,6 +64,43 @@ function incomplete(): PersistenceError {
   return new PersistenceError("incomplete", "Stored admission operation has incomplete effects");
 }
 
+// Archives preserve the verified public operation, but never its private claim.
+// The first revision is the caller's record. Any archive records that follow
+// are derived effects already covered by verifyStoredOperation.
+async function verifyPublicReplay(
+  reader: StoreReader, current: AdmissionContext<unknown>, receipt: OperationReceipt,
+): Promise<void> {
+  const { operationRef, capabilityId, collectionId, request } = current;
+  if (receipt.capabilityId !== capabilityId || receipt.operationRef !== operationRef) throw reused();
+  const first = receipt.revisions[0];
+  const row = await admissionReader(reader).revision(first.revisionId);
+  if (!row || row.operationRef !== operationRef || row.sequence !== receipt.events.first) throw incomplete();
+  if (!admissionRow(row) || row.record.collectionId !== collectionId) throw reused();
+  const { record } = row;
+  if (record.recordType === "core-archive-record" || record.recordType === "registry-archive-record") throw reused();
+
+  const decision = record.recordType === "admission-decision";
+  const kind = decision ? (record.disposition.outcome === "withdrawn" ? "withdraw" : "decide") : record.recordType;
+  for (const effect of receipt.revisions.slice(1)) {
+    const type: string = effect.recordType;
+    if (!decision || (type !== "core-archive-record" && type !== "registry-archive-record")) throw reused();
+  }
+  const action = decision ? record.authority.action
+    : record.recordType === "access-determination" ? "access.determine"
+    : record.recordType === "archive-candidate" ? "admission.submit"
+    : record.recordType === "admission-reassessment" ? record.requestedBy.action : "admission.decide";
+  if (action !== current.action) throw reused();
+
+  // Compare the entire service envelope, including the method and any extra
+  // fields. Only a decision may supply private coverage. Check public changes
+  // first so an altered record still conflicts even with private input.
+  const data = (request as { request?: { privateIncompleteCoverage?: unknown } } | null)?.request;
+  const coverage = decision ? data?.privateIncompleteCoverage : undefined;
+  const expected = { operationRef, record, ...(coverage === undefined ? {} : { privateIncompleteCoverage: coverage }) };
+  if (canonicalize(request) !== canonicalize({ kind, request: expected })) throw reused();
+  if (coverage !== undefined && (!Array.isArray(coverage) || coverage.length !== 0)) throw incomplete();
+}
+
 /**
  * Run one admission operation. The service supplies trusted validation callbacks
  * and binds all caller-controlled inputs that can affect their result in request.
@@ -115,11 +153,15 @@ export async function runAdmission<Request>(options: AdmissionLedgerOptions<Requ
       if (!entry) return null;
       if (entry.actorId !== actorId) throw reused();
       const claim = await intakeClaim(reader, operationRef);
-      if (claim?.requestDigest !== requestDigestPrivate) throw reused();
+      if (claim && claim.requestDigest !== requestDigestPrivate) throw reused();
       const receipt = await verifyStoredOperation(reader, entry);
-      if (claim.settledAt === null || claim.receiptDigest !== canonicalDigest(receipt)) throw incomplete();
       freezeJson(receipt);
-      await verifyReplay?.(reader, current, receipt);
+      if (claim) {
+        if (claim.settledAt === null || claim.receiptDigest !== canonicalDigest(receipt)) throw incomplete();
+        await verifyReplay?.(reader, current, receipt);
+      } else {
+        await verifyPublicReplay(reader, current, receipt);
+      }
       return { status: "succeeded", operationRef, replayed: true, receipt };
     }
 
