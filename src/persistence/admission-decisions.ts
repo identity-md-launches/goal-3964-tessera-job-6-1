@@ -6,6 +6,7 @@ import {
   type AdmissionDecisionRecord, type AdmissionPolicyRecord, type AdmissionRecord, type ArchiveCandidateRecord,
   type IncompleteCoverage, parseAdmissionRecord,
 } from "../contracts/canonical/admission.js";
+import { reassessesPrior } from "./admission-archive.js";
 import {
   checkPrivateAdmissionReplay, inspectPrivateAdmissionCoverage, recordPrivateAdmissionEvidence,
   type AdmissionManifestPin, type PrivateFindingGateFacts,
@@ -33,6 +34,20 @@ function manifestPins(intake: AdmissionIntake): AdmissionManifestPin[] {
   return intake.manifests.map(part => ({ manifestId: part.manifestId, manifestRevisionId: part.manifestRevisionId }));
 }
 
+/** Call after checking that the prior is current. A request opened for an earlier decision is stale. */
+async function checkReassessment(tx: StoreTransaction, { collectionId, candidate, prior }: AdmissionDecisionRecord) {
+  if (!prior?.reassessment) return;
+  const request = (await admissionReader(tx).revision(prior.reassessment.reassessmentRevisionId))?.record;
+  if (request?.recordType !== "admission-reassessment" || request.collectionId !== collectionId
+    || request.reassessmentId !== prior.reassessment.reassessmentId
+    || request.candidate.candidateId !== candidate.candidateId) {
+    throw new PersistenceError("invalid-record", "Cited reassessment does not match this decision");
+  }
+  if (!reassessesPrior(prior, request)) {
+    throw new PersistenceError("stale-revision", "Cited reassessment does not concern the current prior decision");
+  }
+}
+
 /** Read and verify every fact a decision depends on, inside the writer transaction. */
 export async function verifyDecisionFacts(
   tx: StoreTransaction,
@@ -44,6 +59,7 @@ export async function verifyDecisionFacts(
   const policy = state.requirePolicy(collectionId, decision.policy);
   const candidate = state.requireCandidate(collectionId, decision.candidate);
   const prior = state.checkPriorDecision(collectionId, candidate.candidateId, decision.prior);
+  await checkReassessment(tx, decision);
   let intake: AdmissionIntake | undefined;
   let privateFacts: PrivateFindingGateFacts | undefined;
   if (candidate.intake) {
