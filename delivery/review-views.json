@@ -1,0 +1,72 @@
+{
+  "commit": "8f1488f94b6e1e6334a20b2444978ed40da500d6",
+  "tree": "bc717bd0e8a115e2d0c71beebec5fd03ba4779f7",
+  "parent": "041155b02966ef9fd45548c729a893211d680340",
+  "nonAuthor": true,
+  "authorship": "I did not author the frozen product commit or its product files. I authored only this review and disposable reproductions under test/scratch/.",
+  "scope": "Independent review of the entire frozen commit against pinned Job 6.1 and Contract 3 §§28–43, emphasizing per-gap rules, restore integrity, D-08 freshness, linked history, and public disclosure. Inspected the exact test/scratch/frozen diff against its pinned parent; traced admission operations, gates, current access, archive validation and restore, search, discovery, and inspect.",
+  "checks": [
+    {
+      "command": "node work/compose.mjs",
+      "exitCode": 0,
+      "result": "Confirmed base 041155b/tree 35bcdf9, Job 6 3a046f3 and overlay tree 8a55a16; assembled product tree bc717bd."
+    },
+    {
+      "command": "node work/rebuild.mjs",
+      "exitCode": 0,
+      "result": "Verified SHA256SUMS and checked out bundle commit 8f1488f with parent 041155b. Bundle and independently applied patch each rebuilt tree bc717bd."
+    },
+    {
+      "command": "git diff --name-status HEAD^ HEAD; git rev-parse HEAD HEAD^ HEAD^{tree} HEAD^^{tree} (in test/scratch/frozen)",
+      "exitCode": 0,
+      "result": "Reviewed the 58-file product diff; confirmed exact commit, parent and both trees. Commit message has no attribution trailer."
+    },
+    {
+      "command": "npm ci --offline --ignore-scripts --no-audit --no-fund; npm run build (in test/scratch/frozen)",
+      "exitCode": 0,
+      "result": "Node 24.21.0, npm 11.19.0, vendored packages; TypeScript build passed."
+    },
+    {
+      "command": "node --test test/admission-*.test.mjs (in test/scratch/frozen)",
+      "exitCode": 0,
+      "result": "274 passed, 0 failed, 0 skipped across memory and PGlite admission suites."
+    },
+    {
+      "command": "node test/scratch/repro-sealed-prose.mjs; node test/scratch/repro-restored-retry.mjs (in test/scratch/frozen)",
+      "exitCode": 0,
+      "result": "Reproduced the public sealed-prose export, misleading filtered search/CLI empty response, and post-restore same-request retry conflict. Scratch files are not delivered."
+    }
+  ],
+  "limitations": [
+    "No live PostgreSQL server was run in this review; separate PG16/17/18 targets were still working when this report was written.",
+    "The full offline suite was not rerun here. work/integration.json records 2226 pass and 3 fail on the product tree; the separate offline target was still working.",
+    "Restore contains public ledger history only. Missing sealed evidence correctly remains unknown; the retry finding concerns missing private operation identity after import."
+  ],
+  "verdict": "changes required before release",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "src/persistence/admission-curation.ts",
+      "line": 53,
+      "reproduction": "Seed an intake with a sealed Finding whose detail is SEALED_CANARY_REPRO_941. Submit a candidate, then call createAdmissionOperations.decide with a valid declined decision whose rationale repeats that detail. The decision and archive.export both succeed; JSON.stringify(exported.archive) contains the sealed detail. Scratch reproduction: node test/scratch/repro-sealed-prose.mjs. The public-reference check here and the decision gate at src/admission/gates.ts:80 reject structured sealed IDs, but do not protect sealed prose.",
+      "impact": "An authorized decision writer can disclose withheld Finding content in the public immutable ledger and every later export/restore, violating the stated sealed-data privacy requirement. The privacy suite uses prose that omits its sealed canary, so it misses this path.",
+      "recommendedDisposition": "Block release until decision and related public free-text fields have an explicit disclosure check against private intake content or a reviewed publication path. Add an end-to-end canary test that places sealed text in a decision rationale and requires refusal without persisting an operation."
+    },
+    {
+      "severity": "medium",
+      "file": "src/persistence/admission-ledger.ts",
+      "line": 118,
+      "reproduction": "Publish an admission policy, export its store, restore into an empty store, then retry publishPolicy with the identical actor, grant, operationRef and record. The original request succeeds but the retry returns conflict/operation-ref-reused instead of replayed success. Scratch reproduction: node test/scratch/repro-restored-retry.mjs. restoreArchive at src/persistence/export.ts:263 restores the public receipt but not the private intakeClaim used by replay.",
+      "impact": "After an archive-based recovery, a client cannot recover a previously successful admission operation through the same-request retry guarantee. Changed-input and identical-input requests become indistinguishable as conflicts on the restored store.",
+      "recommendedDisposition": "Preserve protected operation replay metadata during authorized recovery, or explicitly narrow and document the retry guarantee for imported stores. Add a restore-then-retry regression for at least one curation operation and a decision."
+    },
+    {
+      "severity": "medium",
+      "file": "src/admission/views.ts",
+      "line": 161,
+      "reproduction": "Create a ledger containing a policy and candidate followed by an admission decision. searchAdmission(store, {recordType:'admission-decision',limit:1}) returns zero items and a non-null nextCursor because it limits unfiltered revisions before applying the type filter at line 164. The same query through inspect --admission --type admission-decision --limit 1 prints 'not in this store' at src/cli/inspect.ts:205. Scratch reproduction: node test/scratch/repro-sealed-prose.mjs.",
+      "impact": "Filtered search and inspect can falsely report absence of a decision or archive type while a matching record exists later in the ledger. A client that stops on the empty first page misses discoverable admission history.",
+      "recommendedDisposition": "Scan until the requested number of matching public rows is collected or the ledger ends, and base the cursor on the last row examined. Emit 'not in this store' only when no further page exists. Add a filtered first-page regression with preceding nonmatching rows."
+    }
+  ]
+}
