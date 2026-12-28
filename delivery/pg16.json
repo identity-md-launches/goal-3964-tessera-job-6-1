@@ -1,0 +1,52 @@
+{
+  "commit": "543666c34617e77e80f4edbb598c2b8c3706871d",
+  "tree": "0cf85c386d122a898e7d742ce9324fd3b07abb8e",
+  "major": 16,
+  "observedSqlVersion": "PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "runtime": {
+    "node": "24.21.0",
+    "npm": "11.19.0",
+    "server": "@embedded-postgres/linux-x64@16.16.0-beta.19",
+    "verifiedIntegrity": "sha512-99xFwRl+/dokUUBDjUC42CKUrWU+o9iJlbk4U7/S0RJ3fN3I2g3Dmcj1SBgKllrgvFXPRboqMB+SsApm6/W9EQ=="
+  },
+  "commands": [
+    "node work/rebuild.mjs",
+    "cd test/scratch/frozen",
+    "npm run install:offline",
+    "npm run build",
+    "node ../package/scripts/hydrate-symlinks.js",
+    "initdb -D ../admission-db -U postgres --pwfile=/dev/stdin -A scram-sha-256 --locale=C -E UTF8",
+    "pg_ctl -D ../admission-db -l ../admission-db/server.log -o \"-h 127.0.0.1 -p 55461 -c unix_socket_directories=''\" -w start",
+    "SELECT version()",
+    "node --test test/postgres/admission.test.mjs",
+    "pg_ctl -D ../admission-db -m fast -w stop",
+    "initdb -D ../overall-db -U postgres --pwfile=/dev/stdin -A scram-sha-256 --locale=C -E UTF8",
+    "pg_ctl -D ../overall-db -l ../overall-db/server.log -o \"-h 127.0.0.1 -p 55461 -c unix_socket_directories=''\" -w start",
+    "SELECT version()",
+    "npm run test:postgres",
+    "pg_ctl -D ../overall-db -m fast -w stop"
+  ],
+  "execution": "All listed steps succeeded (exit 0). Both suites ran in one shell with TMPDIR=../tmp and TESSERA_PG_URL set for the disposable database. Each used a separately initialized cluster with a matching SQL version. Overall counts the full test:postgres command, including the live admission rerun and built-in memory and PGlite comparison cases. Standalone admission counts are from live PostgreSQL only.",
+  "admissionPassed": 102,
+  "admissionFailed": 0,
+  "admissionSkipped": 0,
+  "overall": {
+    "passed": 250,
+    "failed": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "twoClientRace": {
+    "passed": true,
+    "file": "test/postgres/admission.test.mjs",
+    "lines": [
+      152,
+      192
+    ],
+    "passedInBothRuns": [
+      "real PostgreSQL: two clients decide one candidate under different decision IDs; declined commits, the waiter conflicts",
+      "real PostgreSQL: two clients decide one candidate under different decision IDs; core commits, the waiter conflicts",
+      "real PostgreSQL: the same decision request sent by two clients commits once and replays to the waiter"
+    ]
+  }
+}
